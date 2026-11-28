@@ -51,6 +51,38 @@ async def _run_git(cmd: str, repo_dir: str, timeout: int = 30) -> str:
     return out or err or "(no output)"
 
 
+_URL_SIGNIN = re.compile(r"(https?://)[^/\s]+@")
+
+
+def _mask_url_signin(text: str) -> str:
+    """Drop userinfo from URLs: https://anything@host → https://host."""
+    return _URL_SIGNIN.sub(r"\1", text or "")
+
+
+async def _verify_push_on_origin(
+    repo: str, branch: str, result: str, *, force: bool = False
+) -> str:
+    """Return push output, or a failure that still includes GitHub's reason.
+
+    An Error from git push/force-push is the failure — do not treat it as
+    success-then-missing-branch, and do not guess credentials. Mask sign-in
+    userinfo on any URL before the text leaves this function.
+    """
+    shown = _mask_url_signin(result)
+    if (shown or "").lstrip().startswith("Error"):
+        return shown
+    remote_ref_check = await _run_git(
+        f"ls-remote --heads origin {shlex.quote(branch)}", repo
+    )
+    if not remote_ref_check or remote_ref_check == "(no output)":
+        kind = "Force-push" if force else "Push"
+        return (
+            f"FAILED: {kind} reported success but branch '{branch}' "
+            f"not found on origin.\nGit output: {shown}"
+        )
+    return shown
+
+
 async def _run_cmd(cmd: str, cwd: str = None, timeout: int = 60) -> str:
     """Run a command and return output."""
     try:
@@ -385,16 +417,7 @@ async def git_push(project: str, branch: str = "") -> str:
         if ident:
             return ident
     result = await _run_git(f"push origin {shlex.quote(branch)}", repo)
-
-    # POST-CHECK: Verify the remote ref actually exists after push
-    # This catches credential/auth failures that report success but don't push
-    remote_ref_check = await _run_git(f"ls-remote --heads origin {shlex.quote(branch)}", repo)
-    if not remote_ref_check or remote_ref_check == "(no output)":
-        return f"FAILED: Push reported success but branch '{branch}' not found on origin.\n" \
-               f"Likely cause: no push credentials configured.\n" \
-               f"Git output: {result}"
-    
-    return result
+    return await _verify_push_on_origin(repo, branch.strip(), result)
 
 
 @approve
@@ -423,15 +446,7 @@ async def git_force_push(project: str, branch: str = "") -> str:
     result = await _run_git(
         f"push --force-with-lease origin {shlex.quote(branch)}", repo
     )
-    remote_ref_check = await _run_git(
-        f"ls-remote --heads origin {shlex.quote(branch)}", repo
-    )
-    if not remote_ref_check or remote_ref_check == "(no output)":
-        return (
-            f"FAILED: Force-push reported success but branch '{branch}' "
-            f"not found on origin.\nGit output: {result}"
-        )
-    return result
+    return await _verify_push_on_origin(repo, branch, result, force=True)
 
 
 @approve
