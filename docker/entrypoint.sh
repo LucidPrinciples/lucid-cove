@@ -133,9 +133,17 @@ if [ -n "$DATABASE_URL" ] && [ -d /cove-core/docker/migrations ]; then
 fi
 
 # ── Git identity (product-facing; never instance/family labels) ────────
-# Commits may land on public GitHub. Use steward role + product email only.
+# Commits may land on public GitHub. PUBLIC_GIT_NAME + PUBLIC_GIT_EMAIL, when
+# both set, are the public identity. Otherwise steward role + product email.
 # Do NOT stamp "{name} {family_name}" — that leaked lab labels onto history.
-GIT_NAME=$(python3 -c "
+if [ -n "${PUBLIC_GIT_NAME:-}" ] && [ -n "${PUBLIC_GIT_EMAIL:-}" ]; then
+    GIT_NAME="$PUBLIC_GIT_NAME"
+    GIT_EMAIL="$PUBLIC_GIT_EMAIL"
+else
+    if [ -n "${PUBLIC_GIT_NAME:-}" ] || [ -n "${PUBLIC_GIT_EMAIL:-}" ]; then
+        echo "PUBLIC_GIT_NAME and PUBLIC_GIT_EMAIL must both be set; ignoring partial"
+    fi
+    GIT_NAME=$(python3 -c "
 import re, yaml
 try:
     with open('/app/config/agent.yaml') as f:
@@ -149,7 +157,7 @@ except Exception:
     print('Stuart Cove')
 " 2>/dev/null || echo "Stuart Cove")
 
-GIT_EMAIL=$(python3 -c "
+    GIT_EMAIL=$(python3 -c "
 import re, yaml
 try:
     with open('/app/config/agent.yaml') as f:
@@ -162,6 +170,7 @@ try:
 except Exception:
     print('stuart@lucidtuner.ai')
 " 2>/dev/null || echo "stuart@lucidtuner.ai")
+fi
 
 git config --global user.name "$GIT_NAME"
 git config --global user.email "$GIT_EMAIL"

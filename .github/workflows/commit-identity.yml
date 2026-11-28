@@ -1,0 +1,25 @@
+name: commit-identity
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Public commit email
+        run: |
+          range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          bad=$(git log --format='%h %ae %ce' "$range" | awk '$2 != "lucidprinciples@gmail.com" || $3 != "lucidprinciples@gmail.com" { print $1 }')
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            exit 1
+          fi
