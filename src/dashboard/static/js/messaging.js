@@ -536,6 +536,58 @@ function _renderPersistedActivity(record) {
 // =============================================================================
 // Send message — SSE streaming
 // =============================================================================
+let __lpChatRetry = null;
+
+function _waitChatRetry(seconds) {
+    return new Promise((resolve) => {
+        let timer = null;
+        const started = Date.now();
+        const finish = (ok) => {
+            if (timer) clearTimeout(timer);
+            __lpChatRetry = null;
+            resolve(ok);
+        };
+        __lpChatRetry = {
+            abort() { finish(false); },
+        };
+        const tick = () => {
+            const left = seconds - Math.floor((Date.now() - started) / 1000);
+            if (left <= 0) {
+                finish(true);
+                return;
+            }
+            updateTypingStatus(`sending again in ${left} s`);
+            timer = setTimeout(tick, 250);
+        };
+        updateTypingStatus(`sending again in ${seconds} s`);
+        timer = setTimeout(tick, 250);
+    });
+}
+
+function _restoreChatDraft(msg) {
+    const input = document.getElementById('chat-input');
+    if (input) {
+        input.value = msg;
+        input.style.height = 'auto';
+    }
+    const pending = document.querySelector('#chat-messages .message.user[data-pending-send="1"]');
+    if (pending) pending.remove();
+    setTyping(false);
+    clearActivitySteps();
+    sending = false;
+    const sendBtn = document.getElementById('chat-send');
+    const stopBtn = document.getElementById('chat-stop');
+    const micBtn = document.getElementById('chat-mic');
+    if (sendBtn) sendBtn.style.display = '';
+    if (stopBtn) {
+        stopBtn.style.display = 'none';
+        stopBtn.disabled = false;
+        stopBtn.classList.remove('btn-busy');
+        stopBtn.title = '';
+    }
+    if (micBtn) micBtn.style.display = '';
+}
+
 async function sendMessage() {
     if (sending) return;
     if (typeof voiceFlushInFlight !== 'undefined' && voiceFlushInFlight) return;
@@ -595,6 +647,8 @@ async function sendMessage() {
     if (welcome) welcome.remove();
 
     addMessage('user', msg, new Date());
+    const _pendingUser = document.querySelector('#chat-messages .message.user:last-child');
+    if (_pendingUser) _pendingUser.dataset.pendingSend = '1';
     setTyping(true);
     updateTypingStatus(`${_getActiveAIName()} is thinking...`);
     scrollToBottom();
@@ -602,15 +656,34 @@ async function sendMessage() {
     let finalData = null;  // outside try so post-send TTS can read it after Stop clears
     let detached = false;  // stream died; server turn may still be running
     try {
-        const res = await fetch('/api/chat/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const _sendBody = JSON.stringify({
                 message: msg,
                 channel: activeChannel,
                 input_mode: typeof chatMode !== 'undefined' ? chatMode : 'type',
-            }),
-        });
+            });
+        const _sendOpts = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: _sendBody,
+        };
+        let res = await fetch('/api/chat/send', _sendOpts);
+
+        if (res.status === 429) {
+            let body429 = null;
+            try { body429 = await res.clone().json(); } catch (e) {}
+            const waitSec = (window.lpRefresh && window.lpRefresh.retryAfterSeconds)
+                ? window.lpRefresh.retryAfterSeconds(res, body429)
+                : 1;
+            const kept = await _waitChatRetry(waitSec);
+            if (!kept) {
+                _restoreChatDraft(msg);
+                return;
+            }
+            res = await fetch('/api/chat/send', _sendOpts);
+            if (res.status === 429) {
+                _restoreChatDraft(msg);
+            }
+        }
 
         // A non-stream error (4xx/5xx) would otherwise read as an empty stream and look
         // like "nothing happened." Surface it instead.
@@ -630,6 +703,8 @@ async function sendMessage() {
                 throw new Error(`server ${res.status}${detail ? ': ' + detail : ''}`);
             }
         } else {
+            const _okUser = document.querySelector('#chat-messages .message.user[data-pending-send="1"]');
+            if (_okUser) delete _okUser.dataset.pendingSend;
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
@@ -793,6 +868,10 @@ async function sendMessage() {
 }
 
 async function cancelSend() {
+    if (__lpChatRetry && typeof __lpChatRetry.abort === 'function') {
+        __lpChatRetry.abort();
+        return;
+    }
     // Voice speaking: Stop ends audio at once and returns to listening.
     if (typeof chatMode !== 'undefined' && chatMode === 'voice'
         && typeof ttsPlaying !== 'undefined' && ttsPlaying) {
@@ -978,8 +1057,12 @@ async function checkChatProcessing() {
 async function pollChatStatus() {
     // Live SSE owner drives UI from the stream; poller is for detach/cross-device.
     if (sending && !_statusPoller) { return; }
+    const go = async () => {
     try {
-        const res = await fetch(`/api/chat/status?channel=${activeChannel}`);
+        const _f = (window.lpRefresh && window.lpRefresh.fetch)
+            ? (u) => window.lpRefresh.fetch(u)
+            : fetch;
+        const res = await _f(`/api/chat/status?channel=${activeChannel}`);
         const data = await res.json();
         if (data.processing) {
             const secs = Math.round(data.elapsed_seconds || 0);
@@ -1003,6 +1086,9 @@ async function pollChatStatus() {
         // Transient network (mesh sleep) — keep poller; visibility resume retries.
         console.warn('[chat] status poll failed; will retry', e);
     }
+    };
+    if (window.lpRefresh) return window.lpRefresh.run('chat-status', go);
+    return go();
 }
 
 function stopStatusPoller() {

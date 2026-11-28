@@ -659,6 +659,7 @@ async function boot() {
         // Start status polling
         pollStatus();
         window.__lpStatusTimer = setInterval(pollStatus, 120_000);
+        if (window.lpRefresh) window.lpRefresh.bindWake('header-status', () => pollStatus());
 
     } catch (e) {
         document.getElementById('header-name').textContent = 'Connection Error';
@@ -1831,7 +1832,10 @@ async function _pollTuningBadge(freq, sub) {
         // All tiers use /api/tuning/operator — single endpoint, flat response shape.
         // Cache-bust: v= on deploy, d= daily
         const _cb = `v=${window._buildVersion || ''}&d=${new Date().toISOString().slice(0,10)}`;
-        const tuning = await fetch('/api/tuning/operator?' + _cb).then(r => r.ok ? r.json() : null);
+        const _tf = (window.lpRefresh && window.lpRefresh.fetch)
+            ? (u) => window.lpRefresh.fetch(u)
+            : (u) => fetch(u);
+        const tuning = await _tf('/api/tuning/operator?' + _cb).then(r => r.ok ? r.json() : null);
         if (tuning && tuning.has_tuning && tuning.frequency) {
             window._todayTuning = tuning;  // stash for home tab
             _ltPaintFrequency(freq, tuning.frequency);
@@ -1847,8 +1851,18 @@ async function _pollTuningBadge(freq, sub) {
 
 async function pollStatus() {
     if (window.__lpSignedOut) return;
+    if (window.lpRefresh) {
+        return window.lpRefresh.run('header-status', () => _pollStatusBody());
+    }
+    return _pollStatusBody();
+}
+
+async function _pollStatusBody() {
+    const _hf = (window.lpRefresh && window.lpRefresh.fetch)
+        ? (u) => window.lpRefresh.fetch(u)
+        : (u) => fetch(u);
     try {
-        const data = await fetch('/api/status').then(r => r.json());
+        const data = await _hf('/api/status').then(r => r.json());
         const dot = document.getElementById('conn-dot');
         const freq = document.getElementById('header-freq');
         const sub = document.getElementById('header-status');

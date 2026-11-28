@@ -54,7 +54,10 @@ function formatDateTime(isoString) {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, {
+  const _f = (window.lpRefresh && window.lpRefresh.fetch)
+    ? (u, o) => window.lpRefresh.fetch(u, o)
+    : fetch;
+  const res = await _f(path, {
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(opts && opts.headers || {}) },
     ...opts,
@@ -213,6 +216,7 @@ async function openSession(id) {
 }
 
 async function loadSessionDetail(id) {
+  const go = async () => {
   try {
     const data = await api(`/api/knowledge/sessions/${id}`);
     if (!data.ok) throw new Error(data.error);
@@ -266,6 +270,9 @@ async function loadSessionDetail(id) {
     setStatus('chatStatus', e.message, true);
     goBackFromDetail(); // Go back to list if error
   }
+  };
+  if (window.lpRefresh) return window.lpRefresh.run('kb-session', go);
+  return go();
 }
 
 async function sendSessionMessage() {
