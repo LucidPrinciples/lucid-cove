@@ -148,15 +148,16 @@ async function loadHomeApprovals() {
             ? (u) => window.lpRefresh.fetch(u)
             : (u) => fetch(u);
         const _homeFail = { __lpFail: true };
-        const _homeJson = (r) => {
-            if (!r || !r.ok) throw new Error('home fetch failed');
-            return r.json();
-        };
+        const _homeSkip = (r) => !r || r.status === 429 || r.status >= 500;
+        const _homeOne = (url, asMain) => _hf(url).then((r) => {
+            if (_homeSkip(r)) return _homeFail;
+            return asMain(r);
+        }).catch(() => _homeFail);
         const [obData, data, watchData, recentData] = await Promise.all([
-            _hf('/api/onboarding/items').then(_homeJson).catch(() => _homeFail),
-            _hf('/api/bridge/approvals').then(_homeJson).catch(() => _homeFail),
-            _hf('/api/watcher/alerts').then(_homeJson).catch(() => _homeFail),
-            _hf('/api/approvals/recent?limit=10').then(_homeJson).catch(() => _homeFail),
+            _homeOne('/api/onboarding/items', (r) => r.json()),
+            _homeOne('/api/bridge/approvals', (r) => r.json()),
+            _homeOne('/api/watcher/alerts', (r) => r.ok ? r.json() : { alerts: [] }),
+            _homeOne('/api/approvals/recent?limit=10', (r) => r.json()),
         ]);
         if ([obData, data, watchData, recentData].some((x) => x && x.__lpFail)) {
             return;

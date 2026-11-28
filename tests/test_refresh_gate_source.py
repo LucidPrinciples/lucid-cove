@@ -38,3 +38,17 @@ def test_gate_script_is_on_mc_and_knowledge_pages():
 
 def test_chat_retry_status_shows_seconds():
     assert "sending again in" in MSG
+
+
+def test_home_skip_is_reject_or_429_or_5xx_not_any_non_ok():
+    assert "r.status === 429" in HOME
+    assert "r.status >= 500" in HOME
+    assert "r.ok ? r.json() : { alerts: [] }" in HOME
+    assert "throw new Error('home fetch failed')" not in HOME
+
+
+def test_header_keeps_main_status_fallback():
+    assert "tables don't exist on Operator/shared tier" in CORE
+    body = CORE[CORE.index("async function _pollStatusBody"): CORE.index("async function _pollStatusBody") + 1800]
+    assert "keep the last header paint" in body
+    assert "Still get LT daily tuning for the header freq badge" in body
