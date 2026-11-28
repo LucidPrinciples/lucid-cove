@@ -381,8 +381,11 @@ async def git_push(project: str, branch: str = "") -> str:
         leak = await _refuse_unpushed_commit_leaks(repo, branch.strip(), "main")
         if leak:
             return leak
+        ident = await _refuse_unpushed_commit_identity(repo, branch.strip(), "main")
+        if ident:
+            return ident
     result = await _run_git(f"push origin {shlex.quote(branch)}", repo)
-    
+
     # POST-CHECK: Verify the remote ref actually exists after push
     # This catches credential/auth failures that report success but don't push
     remote_ref_check = await _run_git(f"ls-remote --heads origin {shlex.quote(branch)}", repo)
@@ -391,6 +394,43 @@ async def git_push(project: str, branch: str = "") -> str:
                f"Likely cause: no push credentials configured.\n" \
                f"Git output: {result}"
     
+    return result
+
+
+@approve
+@tool
+async def git_force_push(project: str, branch: str = "") -> str:
+    """Push the feature branch with --force-with-lease. Requires approval.
+
+    Used after rewriting commit identity on a branch that already reached origin.
+    Never main.
+    """
+    repo = _resolve_repo(project)
+    if not branch:
+        branch = await _run_git("branch --show-current", repo)
+    branch = (branch or "").strip()
+    if not branch or branch.startswith("Error"):
+        return f"Error: could not determine branch: {branch}"
+    if branch in ("main", "master"):
+        return "REFUSED: Cannot force-push main."
+    if _is_github_origin(repo):
+        leak = await _refuse_unpushed_commit_leaks(repo, branch, "main")
+        if leak:
+            return leak
+        ident = await _refuse_unpushed_commit_identity(repo, branch, "main")
+        if ident:
+            return ident
+    result = await _run_git(
+        f"push --force-with-lease origin {shlex.quote(branch)}", repo
+    )
+    remote_ref_check = await _run_git(
+        f"ls-remote --heads origin {shlex.quote(branch)}", repo
+    )
+    if not remote_ref_check or remote_ref_check == "(no output)":
+        return (
+            f"FAILED: Force-push reported success but branch '{branch}' "
+            f"not found on origin.\nGit output: {result}"
+        )
     return result
 
 
@@ -516,12 +556,31 @@ def _is_github_origin(repo: str) -> bool:
     return _github_origin_slug(repo) is not None
 
 
+def _public_git_settings() -> tuple[str, str] | None:
+    """Both PUBLIC_GIT_NAME and PUBLIC_GIT_EMAIL, or None.
+
+    One set without the other counts as neither. Other installs stay on the
+    steward-role default until both are set.
+    """
+    name = (env("PUBLIC_GIT_NAME") or "").strip()
+    email = (env("PUBLIC_GIT_EMAIL") or "").strip()
+    if name and email:
+        return name, email
+    if name or email:
+        print("PUBLIC_GIT_NAME and PUBLIC_GIT_EMAIL must both be set; ignoring partial")
+    return None
+
+
 def _public_commit_identity() -> tuple[str, str]:
     """Product-safe git author for GitHub-bound commits.
 
-    Never use family/instance display names (those leaked as
-    "Clearfield Clearfield" on public commits). Steward role identity only.
+    When both PUBLIC_GIT_* settings are set, return them exactly. Otherwise
+    steward role identity only — never family/instance display names (those
+    leaked as "Clearfield Clearfield" on public commits).
     """
+    configured = _public_git_settings()
+    if configured:
+        return configured
     admin_id = (get_setting_sync("admin_agent_id", "stuart") or "stuart").strip().lower()
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,32}", admin_id):
         admin_id = "stuart"
@@ -604,6 +663,62 @@ async def _refuse_unpushed_commit_leaks(
     return leak
 
 
+async def _refuse_unpushed_commit_identity(
+    repo: str, branch: str, base: str = "main"
+) -> str | None:
+    """Refuse push/PR if unpushed commits are not the configured public identity.
+
+    Runs only when both PUBLIC_GIT_NAME and PUBLIC_GIT_EMAIL are set — other
+    installs must not start refusing operator-made commits.
+    """
+    if not _is_github_origin(repo):
+        return None
+    configured = _public_git_settings()
+    if not configured:
+        return None
+    _name, expected_email = configured
+    br = (branch or "").strip()
+    if not br or br.startswith("Error"):
+        return None
+    base_ref = (base or "main").strip() or "main"
+    range_specs = [
+        f"origin/{br}..{br}",
+        f"origin/{base_ref}..{br}",
+        f"{base_ref}..{br}",
+    ]
+    log = ""
+    for spec in range_specs:
+        out = await _run_git(
+            f"log {shlex.quote(spec)} --format=%h%x20%ae%x20%ce",
+            repo,
+        )
+        if out.startswith("Error"):
+            continue
+        if out and out != "(no output)":
+            log = out
+            break
+    if not log:
+        return None
+    bad: list[str] = []
+    for line in log.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        short_id, author_email, committer_email = parts[0], parts[1], parts[2]
+        if author_email != expected_email or committer_email != expected_email:
+            bad.append(short_id)
+    if not bad:
+        return None
+    ids = ", ".join(bad)
+    return (
+        f"REFUSED: public-repo hygiene — commit identity {ids} "
+        f"author or committer is not {expected_email}. "
+        "Rewrite author and committer with GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, "
+        "GIT_COMMITTER_NAME, and GIT_COMMITTER_EMAIL, then push the feature "
+        "branch with --force-with-lease. Never main."
+    )
+
+
 def _github_token() -> str:
     """The GitHub PAT create_github_pr authenticates with — GH_TOKEN/GITHUB_TOKEN
     env, else the ~/.git-credentials token the clone pushes with. The ONE token
@@ -683,6 +798,9 @@ async def create_github_pr(project: str, title: str, body: str = "",
     leak = _refuse_public_leaks("PR title/body", title, body)
     if leak:
         return leak
+    ident = await _refuse_unpushed_commit_identity(repo, branch, base)
+    if ident:
+        return ident
 
     # PRE-CHECK: Branch must exist on origin before creating PR
     # This prevents 422 head-invalid errors after operator approval
@@ -815,6 +933,9 @@ async def ship_branch(project: str, title: str, body: str = "",
     leak = await _refuse_unpushed_commit_leaks(repo, current, base)
     if leak:
         return leak
+    ident = await _refuse_unpushed_commit_identity(repo, current, base)
+    if ident:
+        return ident
 
     push_result = await git_push.coroutine(project, "")
     push_ok_already = isinstance(push_result, str) and "No unpushed commits" in push_result
@@ -990,7 +1111,7 @@ ALL_DEV_TOOLS = [
     # Git write
     git_create_branch, git_add, git_commit, git_revert_file,
     # Git dangerous
-    git_push, git_delete_branch, create_github_pr, ship_branch,
+    git_push, git_force_push, git_delete_branch, create_github_pr, ship_branch,
     # Testing
     run_tests, check_syntax,
     # Database

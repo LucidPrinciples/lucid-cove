@@ -1,5 +1,7 @@
 """Public-repo hygiene: refuse ops/personal detail on GitHub PR/commit surfaces."""
+import os
 import pathlib
+import subprocess
 import sys
 
 import pytest
@@ -196,3 +198,160 @@ async def test_refuse_unpushed_clean_messages(monkeypatch, tmp_path):
     monkeypatch.setattr(dt, "_run_git", _mock_git)
     monkeypatch.setattr(dt, "_is_github_origin", lambda r: True)
     assert await dt._refuse_unpushed_commit_leaks(str(repo_dir), "stuart/x", "main") is None
+
+
+def test_public_commit_identity_uses_both_settings(monkeypatch):
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.setenv("PUBLIC_GIT_EMAIL", "lucidprinciples@gmail.com")
+    name, email = dt._public_commit_identity()
+    assert name == "Lucid Principles"
+    assert email == "lucidprinciples@gmail.com"
+
+
+def test_public_commit_identity_half_set_falls_back(monkeypatch, capsys):
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.delenv("PUBLIC_GIT_EMAIL", raising=False)
+    monkeypatch.setattr(
+        dt, "get_setting_sync",
+        lambda key, default=None: {
+            "admin_agent_display_name": "Stuart",
+            "admin_agent_id": "stuart",
+        }.get(key, default),
+    )
+    name, email = dt._public_commit_identity()
+    assert name == "Stuart Cove"
+    assert email == "stuart@lucidtuner.ai"
+    assert "ignoring partial" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_git_push_refuses_wrong_identity_when_settings_set(monkeypatch, tmp_path):
+    repo_dir = tmp_path / "r"
+    repo_dir.mkdir()
+    (repo_dir / ".git").mkdir()
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.setenv("PUBLIC_GIT_EMAIL", "lucidprinciples@gmail.com")
+
+    async def _mock_git(cmd, repo_dir_arg, timeout=30):
+        if "branch --show-current" in cmd:
+            return "stuart/identity"
+        if "rev-parse" in cmd:
+            return "a" * 40
+        if "rev-list --count" in cmd:
+            return "1"
+        if cmd.startswith("log ") and "%h" in cmd:
+            return "abc123 stuart@lucidtuner.ai stuart@lucidtuner.ai"
+        if cmd.startswith("log "):
+            return "Stamp public commits with the configured identity\n"
+        if cmd.startswith("push "):
+            return "SHOULD_NOT_PUSH"
+        return ""
+
+    monkeypatch.setattr(dt, "_run_git", _mock_git)
+    monkeypatch.setattr(dt, "_is_github_origin", lambda r: True)
+    result = await dt.git_push.coroutine(str(repo_dir), "stuart/identity")
+    assert result.startswith("REFUSED: public-repo hygiene")
+    assert "abc123" in result
+    assert "SHOULD_NOT_PUSH" not in result
+
+
+@pytest.mark.asyncio
+async def test_git_push_skips_identity_when_settings_unset(monkeypatch, tmp_path):
+    repo_dir = tmp_path / "r"
+    repo_dir.mkdir()
+    (repo_dir / ".git").mkdir()
+    monkeypatch.delenv("PUBLIC_GIT_NAME", raising=False)
+    monkeypatch.delenv("PUBLIC_GIT_EMAIL", raising=False)
+
+    async def _mock_git(cmd, repo_dir_arg, timeout=30):
+        if "branch --show-current" in cmd:
+            return "stuart/identity"
+        if "rev-parse" in cmd:
+            return "a" * 40
+        if "rev-list --count" in cmd:
+            return "1"
+        if cmd.startswith("log ") and "%h" in cmd:
+            return "abc123 someone@example.com someone@example.com"
+        if cmd.startswith("log "):
+            return "Stamp public commits with the configured identity\n"
+        if cmd.startswith("push "):
+            return "pushed"
+        if cmd.startswith("ls-remote"):
+            return "refs/heads/stuart/identity"
+        return ""
+
+    monkeypatch.setattr(dt, "_run_git", _mock_git)
+    monkeypatch.setattr(dt, "_is_github_origin", lambda r: True)
+    result = await dt.git_push.coroutine(str(repo_dir), "stuart/identity")
+    assert result == "pushed"
+
+
+@pytest.mark.asyncio
+async def test_git_force_push_refuses_wrong_identity_when_settings_set(monkeypatch, tmp_path):
+    repo_dir = tmp_path / "r"
+    repo_dir.mkdir()
+    (repo_dir / ".git").mkdir()
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.setenv("PUBLIC_GIT_EMAIL", "lucidprinciples@gmail.com")
+
+    async def _mock_git(cmd, repo_dir_arg, timeout=30):
+        if "branch --show-current" in cmd:
+            return "stuart/identity"
+        if cmd.startswith("log ") and "%h" in cmd:
+            return "def456 other@x.com other@x.com"
+        if cmd.startswith("log "):
+            return "Stamp public commits with the configured identity\n"
+        if "push --force-with-lease" in cmd:
+            return "SHOULD_NOT_PUSH"
+        return ""
+
+    monkeypatch.setattr(dt, "_run_git", _mock_git)
+    monkeypatch.setattr(dt, "_is_github_origin", lambda r: True)
+    result = await dt.git_force_push.coroutine(str(repo_dir), "stuart/identity")
+    assert result.startswith("REFUSED: public-repo hygiene")
+    assert "def456" in result
+    assert "SHOULD_NOT_PUSH" not in result
+
+
+@pytest.mark.asyncio
+async def test_refuse_unpushed_commit_identity_real_git(monkeypatch, tmp_path):
+    """Uses real git. Does not stand in for _run_git."""
+    repo = tmp_path / "ident"
+    repo.mkdir()
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.setenv("PUBLIC_GIT_EMAIL", "lucidprinciples@gmail.com")
+
+    def run_git(*args, author_email="other@example.com"):
+        env = os.environ.copy()
+        env["GIT_AUTHOR_NAME"] = "Other"
+        env["GIT_AUTHOR_EMAIL"] = author_email
+        env["GIT_COMMITTER_NAME"] = "Other"
+        env["GIT_COMMITTER_EMAIL"] = author_email
+        subprocess.check_call(
+            ["git", "-C", str(repo), *args],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    run_git("init", "-b", "main")
+    run_git("commit", "--allow-empty", "-m", "base")
+    run_git("remote", "add", "origin", "https://github.com/LucidPrinciples/lucid-cove.git")
+    run_git("checkout", "-b", "feat")
+    run_git("commit", "--allow-empty", "-m", "wrong identity")
+    bad = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+        text=True,
+    ).strip()
+    refused = await dt._refuse_unpushed_commit_identity(str(repo), "feat", "main")
+    assert refused is not None
+    assert refused.startswith("REFUSED: public-repo hygiene")
+    assert bad in refused
+
+    run_git("checkout", "main")
+    run_git("checkout", "-b", "ok")
+    run_git(
+        "commit", "--allow-empty", "-m", "matching identity",
+        author_email="lucidprinciples@gmail.com",
+    )
+    assert await dt._refuse_unpushed_commit_identity(str(repo), "ok", "main") is None

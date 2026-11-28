@@ -268,6 +268,10 @@ REGISTRY: list[EnvVar] = [
     EnvVar("BACKUP_REPO_DIR", "/backup/agent", "path", "Infra", desc="Backup git repo dir."),
     EnvVar("BACKUP_GIT_NAME", "MC Backup", "str", "Infra", desc="Backup commit author name."),
     EnvVar("BACKUP_GIT_EMAIL", "backup@mc.internal", "str", "Infra", desc="Backup commit author email."),
+    EnvVar("PUBLIC_GIT_NAME", "", "str", "Infra",
+           desc="Public GitHub author/committer name. Used only when PUBLIC_GIT_EMAIL is also set."),
+    EnvVar("PUBLIC_GIT_EMAIL", "", "str", "Infra",
+           desc="Public GitHub author/committer email. Used only when PUBLIC_GIT_NAME is also set."),
     EnvVar(
         "SEARXNG_URL",
         "http://localhost:8888",
