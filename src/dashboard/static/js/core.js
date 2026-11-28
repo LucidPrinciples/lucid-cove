@@ -1881,13 +1881,8 @@ async function _pollStatusBody() {
         // daily tuning signal. Agent echoes are backend; the badge is for operators.
         await _pollTuningBadge(freq, sub);
     } catch {
-        // /api/status failed (e.g. tables don't exist on Operator/shared tier)
-        // Still get LT daily tuning for the header freq badge
-        const dot = document.getElementById('conn-dot');
-        const freq = document.getElementById('header-freq');
-        const sub = document.getElementById('header-status');
-        if (dot) dot.className = 'status-dot mobile-hide green';
-        await _pollTuningBadge(freq, sub);
+        // One miss (timeout or error): keep the last header paint. Do not show error.
+        return;
     }
 }
 

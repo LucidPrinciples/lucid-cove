@@ -54,10 +54,7 @@ function formatDateTime(isoString) {
 }
 
 async function api(path, opts) {
-  const _f = (window.lpRefresh && window.lpRefresh.fetch)
-    ? (u, o) => window.lpRefresh.fetch(u, o)
-    : fetch;
-  const res = await _f(path, {
+  const res = await fetch(path, {
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(opts && opts.headers || {}) },
     ...opts,
@@ -215,10 +212,19 @@ async function openSession(id) {
   await loadSessionDetail(id);
 }
 
-async function loadSessionDetail(id) {
-  const go = async () => {
+async function loadSessionDetail(id, opts) {
+  opts = opts || {};
   try {
-    const data = await api(`/api/knowledge/sessions/${id}`);
+    let data;
+    if (opts.poll && window.lpRefresh && window.lpRefresh.fetch) {
+      const res = await window.lpRefresh.fetch(`/api/knowledge/sessions/${id}`, {
+        credentials: 'same-origin',
+      });
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText || 'request failed');
+    } else {
+      data = await api(`/api/knowledge/sessions/${id}`);
+    }
     if (!data.ok) throw new Error(data.error);
 
     const s = data.item;
@@ -259,20 +265,25 @@ async function loadSessionDetail(id) {
     }
 
     if (s.status === 'open' && !pollTimer) {
-      pollTimer = setInterval(() => loadSessionDetail(id), 3000);
+      pollTimer = setInterval(() => {
+        const tick = () => loadSessionDetail(id, { poll: true });
+        if (window.lpRefresh) window.lpRefresh.run('kb-session', tick);
+        else tick();
+      }, 3000);
     } else if (s.status !== 'open' && pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
 
   } catch (e) {
+    if (opts.poll) {
+      console.warn('session poll failed', e);
+      return;
+    }
     console.error('Error loading session detail:', e);
     setStatus('chatStatus', e.message, true);
     goBackFromDetail(); // Go back to list if error
   }
-  };
-  if (window.lpRefresh) return window.lpRefresh.run('kb-session', go);
-  return go();
 }
 
 async function sendSessionMessage() {

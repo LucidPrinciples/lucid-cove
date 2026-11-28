@@ -27,6 +27,8 @@ def test_four_polls_use_the_gate():
     assert "lpRefresh.run('header-status'" in CORE
     assert "lpRefresh.run('chat-status'" in MSG
     assert "lpRefresh.run('kb-session'" in KB
+    assert "window.lpRefresh.fetch" in KB
+    assert "const res = await fetch(path," in KB
 
 
 def test_gate_script_is_on_mc_and_knowledge_pages():
