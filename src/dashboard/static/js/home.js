@@ -144,12 +144,24 @@ async function loadHomeApprovals() {
         // First-run onboarding cards live here too — they sit until done, the same
         // way agent-activity approvals do.
         // #D18/#SHIP1: recent approvals → PR cards for create_github_pr and ship_branch
+        const _hf = (window.lpRefresh && window.lpRefresh.fetch)
+            ? (u) => window.lpRefresh.fetch(u)
+            : (u) => fetch(u);
+        const _homeFail = { __lpFail: true };
+        const _homeSkip = (r) => !r || r.status === 429 || r.status >= 500;
+        const _homeOne = (url, asMain) => _hf(url).then((r) => {
+            if (_homeSkip(r)) return _homeFail;
+            return asMain(r);
+        }).catch(() => _homeFail);
         const [obData, data, watchData, recentData] = await Promise.all([
-            fetch('/api/onboarding/items').then(r => r.json()).catch(() => ({ items: [] })),
-            fetch('/api/bridge/approvals').then(r => r.json()).catch(() => ({ approvals: [] })),
-            fetch('/api/watcher/alerts').then(r => r.ok ? r.json() : { alerts: [] }).catch(() => ({ alerts: [] })),
-            fetch('/api/approvals/recent?limit=10').then(r => r.json()).catch(() => ({ approvals: [] })),
+            _homeOne('/api/onboarding/items', (r) => r.json()),
+            _homeOne('/api/bridge/approvals', (r) => r.json()),
+            _homeOne('/api/watcher/alerts', (r) => r.ok ? r.json() : { alerts: [] }),
+            _homeOne('/api/approvals/recent?limit=10', (r) => r.json()),
         ]);
+        if ([obData, data, watchData, recentData].some((x) => x && x.__lpFail)) {
+            return;
+        }
         const steps = obData.steps || [];
         const showSetup = steps.length > 0 && !obData.complete;
         const approvals = data.approvals || [];
@@ -2226,20 +2238,22 @@ async function createProject() {
 
 // ── Auto-refresh ────────────────────────────────────────────────────────────
 
-setInterval(() => {
+function _homeApprovalsTick() {
     if (window.__lpSignedOut) return;
     const homePanel = document.getElementById('panel-home');
-    if (homePanel && homePanel.classList.contains('active')) {
-        // Jules 0113: don't hard-refresh Attention while a setup form is open —
-        // that was collapsing Set address / mobile mid-flow every ~30s.
-        const setupBusy = document.querySelector(
-            '#dom-form[style*="block"], #addr-mesh-step[style*="block"], '
-            + '#ai-form[style*="block"], #mesh-key-out[style*="block"], #compute-rent[style*="block"]'
-        );
-        if (setupBusy) return;
-        loadHomeApprovals();
-    }
-}, 30000);
+    if (!(homePanel && homePanel.classList.contains('active'))) return;
+    // Jules 0113: don't hard-refresh Attention while a setup form is open —
+    // that was collapsing Set address / mobile mid-flow every ~30s.
+    const setupBusy = document.querySelector(
+        '#dom-form[style*="block"], #addr-mesh-step[style*="block"], '
+        + '#ai-form[style*="block"], #mesh-key-out[style*="block"], #compute-rent[style*="block"]'
+    );
+    if (setupBusy) return;
+    if (window.lpRefresh) window.lpRefresh.run('home-approvals', () => loadHomeApprovals());
+    else loadHomeApprovals();
+}
+setInterval(_homeApprovalsTick, 30000);
+if (window.lpRefresh) window.lpRefresh.bindWake('home-approvals', () => _homeApprovalsTick());
 
 // Init
 loadHome();
