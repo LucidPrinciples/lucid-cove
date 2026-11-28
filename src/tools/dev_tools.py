@@ -689,7 +689,7 @@ async def _refuse_unpushed_commit_identity(
     log = ""
     for spec in range_specs:
         out = await _run_git(
-            f"log {shlex.quote(spec)} --format=%h %ae %ce",
+            f"log {shlex.quote(spec)} --format=%h%x20%ae%x20%ce",
             repo,
         )
         if out.startswith("Error"):

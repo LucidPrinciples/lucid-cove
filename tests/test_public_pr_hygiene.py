@@ -1,5 +1,7 @@
 """Public-repo hygiene: refuse ops/personal detail on GitHub PR/commit surfaces."""
+import os
 import pathlib
+import subprocess
 import sys
 
 import pytest
@@ -309,3 +311,47 @@ async def test_git_force_push_refuses_wrong_identity_when_settings_set(monkeypat
     assert result.startswith("REFUSED: public-repo hygiene")
     assert "def456" in result
     assert "SHOULD_NOT_PUSH" not in result
+
+
+@pytest.mark.asyncio
+async def test_refuse_unpushed_commit_identity_real_git(monkeypatch, tmp_path):
+    """Uses real git. Does not stand in for _run_git."""
+    repo = tmp_path / "ident"
+    repo.mkdir()
+    monkeypatch.setenv("PUBLIC_GIT_NAME", "Lucid Principles")
+    monkeypatch.setenv("PUBLIC_GIT_EMAIL", "lucidprinciples@gmail.com")
+
+    def run_git(*args, author_email="other@example.com"):
+        env = os.environ.copy()
+        env["GIT_AUTHOR_NAME"] = "Other"
+        env["GIT_AUTHOR_EMAIL"] = author_email
+        env["GIT_COMMITTER_NAME"] = "Other"
+        env["GIT_COMMITTER_EMAIL"] = author_email
+        subprocess.check_call(
+            ["git", "-C", str(repo), *args],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    run_git("init", "-b", "main")
+    run_git("commit", "--allow-empty", "-m", "base")
+    run_git("remote", "add", "origin", "https://github.com/LucidPrinciples/lucid-cove.git")
+    run_git("checkout", "-b", "feat")
+    run_git("commit", "--allow-empty", "-m", "wrong identity")
+    bad = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+        text=True,
+    ).strip()
+    refused = await dt._refuse_unpushed_commit_identity(str(repo), "feat", "main")
+    assert refused is not None
+    assert refused.startswith("REFUSED: public-repo hygiene")
+    assert bad in refused
+
+    run_git("checkout", "main")
+    run_git("checkout", "-b", "ok")
+    run_git(
+        "commit", "--allow-empty", "-m", "matching identity",
+        author_email="lucidprinciples@gmail.com",
+    )
+    assert await dt._refuse_unpushed_commit_identity(str(repo), "ok", "main") is None
