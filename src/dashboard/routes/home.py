@@ -345,6 +345,33 @@ async def _deny_site_approval(args: dict) -> None:
         pass  # Non-critical — branch cleanup is best-effort
 
 
+def _approval_inject_result_text(result: str | None, success: bool) -> str:
+    """Clip the tool result that is injected into the agent thread.
+
+    Success stays short (200). A failure must keep GitHub's reason: a real
+    remote rejection puts the ``! [remote rejected]`` line past 200 characters.
+    """
+    if not result:
+        return "No result"
+    cap = 1500 if not success else 200
+    return result[:cap]
+
+
+def _approval_inject_content(
+    request_id: str,
+    tool_name: str,
+    approved: bool,
+    result: str,
+    success: bool,
+) -> str:
+    """System-message body for an approval resolution (the text the agent sees)."""
+    status = "approved and executed" if approved else "denied by operator"
+    return (
+        f"[SYSTEM: Approval {request_id} for {tool_name} was {status}. "
+        f"Result: {_approval_inject_result_text(result, success)}]"
+    )
+
+
 async def _inject_approval_resolution_message(
     channel: str,
     request_id: str,
@@ -366,10 +393,8 @@ async def _inject_approval_resolution_message(
     from src.memory.database import channel_db_scope
     from src.dashboard.routes.chat import _get_active_thread_id
 
-    status = "approved and executed" if approved else "denied by operator"
-    content = (
-        f"[SYSTEM: Approval {request_id} for {tool_name} was {status}. "
-        f"Result: {result[:200] if result else 'No result'}]"
+    content = _approval_inject_content(
+        request_id, tool_name, approved, result, success
     )
 
     async with channel_db_scope(channel):

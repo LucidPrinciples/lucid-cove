@@ -59,10 +59,10 @@ class TestGitPushVerification:
             
             result = await git_push.ainvoke({"project": "lucid-cove"})
             
-            # Should report failure, not success
+            # Should report failure, not success — and not guess credentials
             assert "FAILED" in result
             assert "not found on origin" in result
-            assert "no push credentials" in result.lower() or "credentials" in result.lower()
+            assert "no push credentials" not in result.lower()
 
 
 class TestCreateGitHubPrVerification:
