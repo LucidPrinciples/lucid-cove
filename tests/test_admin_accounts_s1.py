@@ -197,6 +197,7 @@ async def test_admin_list_last_seen_is_later_than_sign_in(monkeypatch):
     assert "GREATEST(a.last_access" in list_sql
     assert "FROM auth_sessions s" in list_sql
     assert "s.account_id = a.id" in list_sql
+    assert "s.last_used > s.created_at" in list_sql
     assert "ORDER BY s.last_used DESC" in list_sql
     assert "FROM tuning_events te" in list_sql
     assert "te.presence_id = a.id" in list_sql
@@ -236,6 +237,21 @@ async def test_admin_list_last_seen_equals_sign_in_when_lookups_miss(monkeypatch
     list_sql = conn.calls[1][0]
     assert list_sql.count("LEFT JOIN LATERAL") == 2
     assert "INNER JOIN" not in list_sql
+
+
+def test_migrations_do_not_insert_auth_sessions():
+    """A start-up migration must not add session rows. The table and indexes stay."""
+    mig_dir = ROOT / "docker" / "migrations"
+    hits = [
+        path.name
+        for path in sorted(mig_dir.glob("*.sql"))
+        if "INSERT INTO auth_sessions" in path.read_text(encoding="utf-8")
+    ]
+    assert hits == []
+    session_sql = (mig_dir / "011_auth_sessions.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS auth_sessions" in session_sql
+    assert "CREATE INDEX IF NOT EXISTS idx_auth_sessions_token" in session_sql
+    assert "CREATE INDEX IF NOT EXISTS idx_auth_sessions_account" in session_sql
 
 
 def test_signin_still_writes_last_access_and_session_touch_stays_throttled():

@@ -967,9 +967,13 @@ async def admin_list_accounts(
             active_count = int(counts_row.get("active_count") or 0)
             deactivated_count = int(counts_row.get("deactivated_count") or 0)
 
-            # Read-only. last_seen is the latest of sign-in, any session
-            # last_used (inactive rows included), and any event timestamp.
-            # last_access stays the sign-in time. The count above does not join.
+            # Read-only. last_seen is the latest of sign-in, a session
+            # last_used that is later than that row's created_at (inactive
+            # rows included), and any event timestamp. A row written with
+            # last_used equal to created_at is not use. A real sign-in also
+            # writes last_access, so a session that has not been touched yet
+            # still shows. last_access stays the sign-in time. The count
+            # above does not join.
             list_sql = f"""SELECT a.id, a.display_name, a.username, a.email, a.tier,
                           a.referral_code, a.referred_by, a.stripe_customer_id,
                           a.active, a.created_at, a.last_access, a.updated_at,
@@ -980,6 +984,7 @@ async def admin_list_accounts(
                        SELECT s.last_used
                        FROM auth_sessions s
                        WHERE s.account_id = a.id
+                         AND s.last_used > s.created_at
                        ORDER BY s.last_used DESC
                        LIMIT 1
                    ) sess ON TRUE
