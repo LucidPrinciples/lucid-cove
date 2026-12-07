@@ -204,8 +204,12 @@ def get_sites_path() -> str:
     return load_config().get("sites", {}).get("nc_path", "AgentSkills/Sites")
 
 
-def get_routes() -> list[dict]:
-    """Agent-specific dashboard route modules to register."""
+def get_routes() -> list:
+    """Agent-specific dashboard route modules to register.
+
+    Each entry is a module path string, or a dict with "module" and an optional
+    early: true. Early modules mount before the core routers.
+    """
     return load_config().get("routes", [])
 
 
