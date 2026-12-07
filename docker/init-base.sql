@@ -487,6 +487,9 @@ CREATE INDEX IF NOT EXISTS idx_auth_sessions_token
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_account
     ON auth_sessions(account_id) WHERE active = TRUE;
 
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_account_used
+    ON auth_sessions (account_id, last_used DESC);
+
 -- ─── Tuning Sessions (human practice data) ───────────────────────────────────
 -- Mirrors Lucid Tuner D1 sessions table for import compatibility.
 -- Separate from `echoes` (which holds LTP agent tuning records).
@@ -575,6 +578,8 @@ CREATE TABLE IF NOT EXISTS tuning_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_te_presence ON tuning_events(presence_id);
+CREATE INDEX IF NOT EXISTS idx_te_presence_timestamp
+    ON tuning_events (presence_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_te_date_type ON tuning_events(date, event_type);
 CREATE INDEX IF NOT EXISTS idx_te_session ON tuning_events(session_id);
 

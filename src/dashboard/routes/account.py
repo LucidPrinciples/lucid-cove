@@ -32,10 +32,10 @@ COVE_NAME = env("COVE_NAME")
 UPGRADE_SECRET = env("SHARED_CONTAINER_SECRET")
 
 _ADMIN_SORT = {
-    "newest": "created_at DESC NULLS LAST",
-    "oldest": "created_at ASC",
-    "last_access": "last_access DESC NULLS LAST",
-    "name": "LOWER(COALESCE(display_name, username, '')) ASC",
+    "newest": "a.created_at DESC NULLS LAST",
+    "oldest": "a.created_at ASC",
+    "last_access": "last_seen DESC NULLS LAST",
+    "name": "LOWER(COALESCE(a.display_name, a.username, '')) ASC",
 }
 
 # F3: accounts.preferences.test_observer. Event joins MUST be LEFT JOIN and
@@ -940,17 +940,17 @@ async def admin_list_accounts(
     where = []
     params: list = []
     if not include_inactive:
-        where.append("active = TRUE")
+        where.append("a.active = TRUE")
     if q_term:
         like = f"%{q_term}%"
         where.append(
-            "(COALESCE(display_name, '') ILIKE %s OR COALESCE(username, '') ILIKE %s OR COALESCE(email, '') ILIKE %s)"
+            "(COALESCE(a.display_name, '') ILIKE %s OR COALESCE(a.username, '') ILIKE %s OR COALESCE(a.email, '') ILIKE %s)"
         )
         params.extend([like, like, like])
     if tier_term:
         if tier_term not in VALID_TIERS:
             raise HTTPException(400, f"Invalid tier: {tier_term}")
-        where.append("tier = %s")
+        where.append("a.tier = %s")
         params.append(tier_term)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
@@ -967,11 +967,29 @@ async def admin_list_accounts(
             active_count = int(counts_row.get("active_count") or 0)
             deactivated_count = int(counts_row.get("deactivated_count") or 0)
 
-            list_sql = f"""SELECT id, display_name, username, email, tier,
-                          referral_code, referred_by, stripe_customer_id,
-                          active, created_at, last_access, updated_at,
-                          deactivated_at, deactivated_by, deactivated_reason
-                   FROM accounts{where_sql}
+            # Read-only. last_seen is the latest of sign-in, any session
+            # last_used (inactive rows included), and any event timestamp.
+            # last_access stays the sign-in time. The count above does not join.
+            list_sql = f"""SELECT a.id, a.display_name, a.username, a.email, a.tier,
+                          a.referral_code, a.referred_by, a.stripe_customer_id,
+                          a.active, a.created_at, a.last_access, a.updated_at,
+                          a.deactivated_at, a.deactivated_by, a.deactivated_reason,
+                          GREATEST(a.last_access, sess.last_used, ev.last_event) AS last_seen
+                   FROM accounts a
+                   LEFT JOIN LATERAL (
+                       SELECT s.last_used
+                       FROM auth_sessions s
+                       WHERE s.account_id = a.id
+                       ORDER BY s.last_used DESC
+                       LIMIT 1
+                   ) sess ON TRUE
+                   LEFT JOIN LATERAL (
+                       SELECT te.timestamp AS last_event
+                       FROM tuning_events te
+                       WHERE te.presence_id = a.id
+                       ORDER BY te.timestamp DESC NULLS LAST
+                       LIMIT 1
+                   ) ev ON TRUE{where_sql}
                    ORDER BY {order_sql}"""
             if params:
                 result = await conn.execute(list_sql, tuple(params))
@@ -992,6 +1010,7 @@ async def admin_list_accounts(
                     "active": r["active"],
                     "created_at": _iso(r["created_at"]),
                     "last_access": _iso(r["last_access"]),
+                    "last_seen": _iso(r.get("last_seen")),
                     "updated_at": _iso(r["updated_at"]),
                     "deactivated_at": _iso(r.get("deactivated_at")),
                     "deactivated_by": r.get("deactivated_by"),
