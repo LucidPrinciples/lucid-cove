@@ -1,4 +1,8 @@
-"""HAVENMC2 S1 — hub admin accounts list + deactivate (no live DB)."""
+"""HAVENMC2 S1 — hub admin accounts list + deactivate (no live DB).
+
+The fake connection returns rows. It cannot execute GREATEST. The last-seen
+tests lock the SQL text and the JSON field.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ ACCOUNT_SRC = (ROOT / "src/dashboard/routes/account.py").read_text(encoding="utf
 MIG_SRC = (ROOT / "docker/migrations/050_account_deactivate.sql").read_text(
     encoding="utf-8"
 )
+PRESENCE_SRC = (ROOT / "src/dashboard/routes/presence.py").read_text(encoding="utf-8")
 REGISTRY_SRC = (ROOT / "src/dashboard/routes/registry.py").read_text(encoding="utf-8")
 
 
@@ -34,7 +39,7 @@ def test_admin_list_accepts_filters_and_header_secret():
     assert "X-Shared-Secret" in ACCOUNT_SRC
     assert "/api/admin/accounts/{account_id}/active" in ACCOUNT_SRC
     assert "UPDATE auth_sessions SET active = FALSE" in ACCOUNT_SRC
-    assert '"newest": "created_at DESC NULLS LAST"' in ACCOUNT_SRC
+    assert '"newest": "a.created_at DESC NULLS LAST"' in ACCOUNT_SRC
 
 
 def test_resolve_handle_skips_inactive_accounts():
@@ -143,6 +148,100 @@ async def test_admin_list_hides_inactive_and_sorts_newest(monkeypatch):
     assert "active = TRUE" in list_sql
     assert "created_at DESC" in list_sql
     assert "deactivated_at" in list_sql
+
+
+def _account_row(**overrides):
+    now = datetime.now(timezone.utc)
+    row = {
+        "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "display_name": "Ada",
+        "username": "ada",
+        "email": "ada@example.com",
+        "tier": "free",
+        "referral_code": "LP-AAAAAA",
+        "referred_by": None,
+        "stripe_customer_id": None,
+        "active": True,
+        "created_at": now,
+        "last_access": now,
+        "updated_at": now,
+        "deactivated_at": None,
+        "deactivated_by": None,
+        "deactivated_reason": None,
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_admin_list_last_seen_is_later_than_sign_in(monkeypatch):
+    """The fake connection cannot execute GREATEST. This locks the SQL text and the JSON field."""
+    monkeypatch.setattr(account_mod, "UPGRADE_SECRET", "hub-secret")
+    old = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    fresh = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    conn = _FakeConn(rows=[_account_row(last_access=old, last_seen=fresh)])
+    monkeypatch.setattr(account_mod, "get_db", lambda: _DBCM(conn), raising=False)
+    monkeypatch.setattr("src.memory.database.get_db", lambda: _DBCM(conn))
+
+    transport = ASGITransport(app=_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get(
+            "/api/admin/accounts?sort=last_access",
+            headers={"X-Shared-Secret": "hub-secret"},
+        )
+    assert res.status_code == 200
+    account = res.json()["accounts"][0]
+    assert account["last_access"] == old.isoformat()
+    assert account["last_seen"] == fresh.isoformat()
+    list_sql = conn.calls[1][0]
+    assert "GREATEST(a.last_access" in list_sql
+    assert "FROM auth_sessions s" in list_sql
+    assert "s.account_id = a.id" in list_sql
+    assert "ORDER BY s.last_used DESC" in list_sql
+    assert "FROM tuning_events te" in list_sql
+    assert "te.presence_id = a.id" in list_sql
+    assert "te.timestamp AS last_event" in list_sql
+    assert "ORDER BY te.timestamp DESC NULLS LAST" in list_sql
+    assert list_sql.count("LEFT JOIN LATERAL") == 2
+    assert "ORDER BY last_seen DESC NULLS LAST" in list_sql
+    assert "UPDATE" not in list_sql
+    count_sql = conn.calls[0][0]
+    assert "FROM accounts" in count_sql
+    assert "tuning_events" not in count_sql
+    assert "auth_sessions" not in count_sql
+
+
+@pytest.mark.asyncio
+async def test_admin_list_last_seen_equals_sign_in_when_lookups_miss(monkeypatch):
+    """Left joins keep an account that has no session row. The fake row is what GREATEST yields then."""
+    monkeypatch.setattr(account_mod, "UPGRADE_SECRET", "hub-secret")
+    signed_in = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    conn = _FakeConn(rows=[_account_row(last_access=signed_in, last_seen=signed_in)])
+    monkeypatch.setattr(account_mod, "get_db", lambda: _DBCM(conn), raising=False)
+    monkeypatch.setattr("src.memory.database.get_db", lambda: _DBCM(conn))
+
+    transport = ASGITransport(app=_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get(
+            "/api/admin/accounts?sort=last_access",
+            headers={"X-Shared-Secret": "hub-secret"},
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["count"] == 1
+    account = body["accounts"][0]
+    assert account["username"] == "ada"
+    assert account["last_seen"] == signed_in.isoformat()
+    assert account["last_access"] == signed_in.isoformat()
+    list_sql = conn.calls[1][0]
+    assert list_sql.count("LEFT JOIN LATERAL") == 2
+    assert "INNER JOIN" not in list_sql
+
+
+def test_signin_still_writes_last_access_and_session_touch_stays_throttled():
+    assert PRESENCE_SRC.count("UPDATE accounts SET last_access = NOW()") == 1
+    body = PRESENCE_SRC.split("async def _touch_session", 1)[1].split("\ndef ", 1)[0]
+    assert "INTERVAL '60 seconds'" in body
 
 
 @pytest.mark.asyncio
