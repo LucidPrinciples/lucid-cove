@@ -20,12 +20,14 @@ CREATE INDEX IF NOT EXISTS idx_auth_sessions_token
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_account
     ON auth_sessions(account_id) WHERE active = TRUE;
 
--- Migrate existing tokens: create a session for each account's current auth_token
-INSERT INTO auth_sessions (account_id, token_hash, device_label, created_at, last_used, expires_at)
-SELECT id, auth_token, 'migrated', NOW(), NOW(), NOW() + INTERVAL '90 days'
-FROM accounts
-WHERE auth_token IS NOT NULL AND auth_token != ''
-ON CONFLICT DO NOTHING;
+-- The one-time copy of accounts.auth_token into this table is gone.
+-- docker/entrypoint.sh runs every file here at each app start, and the only
+-- unique key on this table is the uuid primary key, so that copy added one
+-- "migrated" row per account per start (last_used equal to created_at).
+-- The admin account list read those rows as use. The copy is already done
+-- on existing databases. init-base.sql creates this table for a new database.
+-- A sign-in whose token is only on accounts still opens a session on first
+-- use. Do not add a row-copying statement back to this file.
 
 -- Cap at 10 sessions per account (cleanup old ones)
 -- This is enforced in code, not here.
