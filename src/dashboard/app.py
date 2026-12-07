@@ -12,7 +12,6 @@ of the cove-core base.
 """
 
 import asyncio
-import importlib
 import os
 import sys
 
@@ -42,6 +41,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.config import get_instance, get_routes, load_cove_config
 from src.dashboard.rate_limit import RateLimitMiddleware
+from src.dashboard.route_mount import mount_configured_routes
 
 
 class StaticCacheMiddleware(BaseHTTPMiddleware):
@@ -691,19 +691,8 @@ def create_app() -> FastAPI:
         }
         all_routers = [r for r in all_routers if r not in _cove_only]
 
-    for router_module in all_routers:
-        app_instance.include_router(router_module.router)
-
-    # Register agent-specific routes from config
-    for route_def in get_routes():
-        module_path = route_def.get("module", "") if isinstance(route_def, dict) else route_def
-        try:
-            mod = importlib.import_module(f"src.{module_path}")
-            if hasattr(mod, "router"):
-                app_instance.include_router(mod.router)
-                print(f"[app] Registered route: {module_path}")
-        except Exception as e:
-            print(f"[app] Warning: Failed to load route {module_path}: {e}")
+    # Instance routes with early: true mount before this list. The rest mount after it.
+    mount_configured_routes(app_instance, all_routers, get_routes())
 
     # Mount static files AFTER routes so dynamic overrides (manifest.json) win
     app_instance.mount("/static", StaticFiles(directory=str(static_dir), follow_symlink=True), name="static")
