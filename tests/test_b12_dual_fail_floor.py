@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.models.cove_hops import CoveSettings, chat_plain_line
+from src.models.cove_hops import CoveSettings, invoke_chat_or_plain
 
 THREE = CoveSettings(model="grok-4-5", fallback="gemini-flash", floor="qwen3-8b")
 FLOOR_TEXT = "floor-ok"
@@ -91,16 +91,9 @@ async def test_dual_fail_chat_plain_line_never_creates_floor_client(monkeypatch)
     assert plan.chain == ["grok-4-5"]
     assert plan.first_id == "grok-4-5"
 
-    err = None
-    try:
-        client = provider.get_model_client(plan.first_id, temperature=0.7)
-        await client.ainvoke([{"role": "user", "content": "ping"}])
-    except Exception as e:
-        err = e
-
-    assert isinstance(err, ConnectionError)
-    line = chat_plain_line(err)
-    assert line == "The model did not answer (could not connect)."
+    client = provider.get_model_client(plan.first_id, temperature=0.7)
+    out = await invoke_chat_or_plain(client, [{"role": "user", "content": "ping"}], timeout=5)
+    assert out == "The model did not answer (could not connect)."
     assert created == ["grok-4-5"]
     assert "gemini-flash" not in created
     assert "qwen3-8b" not in created
