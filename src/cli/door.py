@@ -78,7 +78,8 @@ async def mint_host_recovery_link(handle: str = "") -> str:
     """Create a new auth session labeled host-recovery and return the sign-in URL.
 
     Existing sessions are left alone. The session cap still prunes the oldest
-    when this account is already at the limit.
+    when this account is already at the limit. The account's stored token
+    (accounts.auth_token) is not changed.
     """
     from src.config import load_cove_config
     from src.dashboard.routes.presence import _create_session, _hash_token
@@ -94,10 +95,6 @@ async def mint_host_recovery_link(handle: str = "") -> str:
                 raise LookupError(f"No active account with handle @{handle.lstrip('@')}")
             raise LookupError("No owner/admin account in this Cove")
         account_id = row["id"]
-        await conn.execute(
-            "UPDATE accounts SET auth_token = %s, updated_at = NOW() WHERE id = %s",
-            (hashed_token, uuid.UUID(str(account_id))),
-        )
         await _create_session(conn, uuid.UUID(str(account_id)), hashed_token, "host-recovery")
 
     cove = load_cove_config() or {}
