@@ -205,8 +205,8 @@ async def _invoke_ollama_tag(
                     operation_label=label,
                     model_used=model_tag,
                     provider="ollama",
-                    tokens_in=0, # Placeholder, actual usage needs to be extracted from response
-                    tokens_out=0, # Placeholder
+                    tokens_in=None,
+                    tokens_out=None, tokens_cached=None,
                     duration_ms=duration_ms,
                     succeeded=False,
                 )

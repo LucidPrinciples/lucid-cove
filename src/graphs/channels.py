@@ -41,6 +41,7 @@ from src.models.provider import (
     estimate_messages_tokens, get_context_limit,
     CONTEXT_WARN_THRESHOLD, CONTEXT_CRITICAL_THRESHOLD,
     _OPENROUTER_PRIMARY_MODEL, _write_jw_metric,
+    parse_llm_usage, provider_of_client,
 )
 from src.utils.time_utils import ts_log
 from src.memory.memory import load_memories_for_prompt, load_crossfeed_memories, search_memories_semantic
@@ -1192,9 +1193,8 @@ async def agent_node(state: ChannelState) -> dict:
             "error": str(_e),
             "context_usage": {},
         }
-    from langchain_openai import ChatOpenAI as _ChatOpenAI
-    is_primary = isinstance(model, _ChatOpenAI)
-    model_label = "OpenRouter" if is_primary else "local Ollama"
+    call_provider = provider_of_client(model)
+    model_label = call_provider
 
     # Context usage tracking (always measure against primary model limit)
     tokens_used = estimate_messages_tokens(full_messages)
@@ -1300,13 +1300,12 @@ async def agent_node(state: ChannelState) -> dict:
 
         # Record JouleWork metric
         _tool_call_count = len(response.tool_calls) if hasattr(response, 'tool_calls') and response.tool_calls else 0
-        _usage = meta.get("token_usage") or meta.get("usage") or {}
+        tokens_in, tokens_out, tokens_cached = parse_llm_usage(response)
         await _write_jw_metric(
             agent_id=agent_id, operation_type="channel",
             operation_label=f"channel-{channel}",
-            model_used=str(actual_model), provider="openrouter" if is_primary else "ollama",
-            tokens_in=_usage.get("prompt_tokens") or _usage.get("input_tokens"),
-            tokens_out=_usage.get("completion_tokens") or _usage.get("output_tokens"),
+            model_used=str(actual_model), provider=call_provider,
+            tokens_in=tokens_in, tokens_out=tokens_out, tokens_cached=tokens_cached,
             duration_ms=_duration_ms, tool_calls_made=_tool_call_count, succeeded=True,
         )
 
@@ -1462,15 +1461,15 @@ async def agent_node(state: ChannelState) -> dict:
             from src.models.router import record_hop_failure
             record_hop_failure(
                 getattr(model, "model", None) or model_label,
-                "openrouter" if is_primary else "ollama",
+                call_provider,
             )
         except Exception:
             pass
         await _write_jw_metric(
             agent_id=agent_id, operation_type="channel",
             operation_label=f"channel-{channel}",
-            model_used=_OPENROUTER_PRIMARY_MODEL, provider="openrouter",
-            tokens_in=None, tokens_out=None,
+            model_used=str(_primary_id or model_label), provider=call_provider,
+            tokens_in=None, tokens_out=None, tokens_cached=None,
             duration_ms=_duration_ms, succeeded=False,
         )
 

@@ -28,6 +28,10 @@
     "ollama-cloud": {
       "*": { "in": 0.20, "out": 0.20 }
     },
+    "xai-oauth": {
+      "_note": "List price (xAI published grok-4.6 rates, looked up 2026-12-20). Recorded figure is list, not a subscription invoice.",
+      "grok-4.6": { "in": 2.00, "cached": 0.50, "out": 6.00 }
+    },
     "openai": {
       "gpt-4o-mini": { "in": 0.15, "out": 0.60 },
       "gpt-4o": { "in": 2.50, "out": 10.00 },

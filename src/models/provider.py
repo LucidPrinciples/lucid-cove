@@ -732,6 +732,101 @@ def get_local_model(temperature: float = 0.7) -> ChatOllama:
 # JouleWork metric writer
 # =============================================================================
 
+def provider_of_client(model) -> str:
+    """Provider name for a live client object — never inferred from ChatOpenAI alone."""
+    name = type(model).__name__
+    mod = (type(model).__module__ or "").lower()
+    if name == "ChatXAI" or "xai_oauth" in mod:
+        return "xai-oauth"
+    if name == "ChatOllama" or "langchain_ollama" in mod:
+        return "ollama"
+    if name == "ChatOpenRouterWithReasoning":
+        return "openrouter"
+    base = ""
+    for attr in ("openai_api_base", "base_url"):
+        val = getattr(model, attr, None)
+        if val:
+            base = str(val).lower()
+            break
+    if "api.groq.com" in base:
+        return "groq"
+    if "generativelanguage.googleapis.com" in base:
+        return "google"
+    if "api.moonshot.ai" in base:
+        return "moonshot"
+    if "api.openai.com" in base:
+        return "openai"
+    if "openrouter.ai" in base:
+        return "openrouter"
+    if name == "ChatOpenAI":
+        return "openrouter"
+    return "unknown"
+
+
+def parse_llm_usage(source) -> tuple[int | None, int | None, int | None]:
+    """Return (tokens_in, tokens_out, tokens_cached). tokens_in is all input.
+
+    Missing usage is None, never 0. tokens_cached is the cached part of tokens_in.
+    """
+    if source is None:
+        usage = {}
+    elif isinstance(source, dict):
+        usage = source
+    else:
+        usage = getattr(source, "usage_metadata", None) or {}
+        if not usage:
+            meta = getattr(source, "response_metadata", None) or {}
+            usage = meta.get("token_usage") or meta.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+    if not usage:
+        return None, None, None
+
+    keys_in = ("input_tokens", "prompt_tokens", "prompt_eval_count")
+    keys_out = ("output_tokens", "completion_tokens", "eval_count")
+    keys_cached = ("cached_tokens",)
+
+    tokens_in = None
+    for k in keys_in:
+        if usage.get(k) is not None:
+            tokens_in = usage.get(k)
+            break
+    tokens_out = None
+    for k in keys_out:
+        if usage.get(k) is not None:
+            tokens_out = usage.get(k)
+            break
+    tokens_cached = None
+    for k in keys_cached:
+        if usage.get(k) is not None:
+            tokens_cached = usage.get(k)
+            break
+    if tokens_cached is None:
+        details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+        if isinstance(details, dict) and details.get("cached_tokens") is not None:
+            tokens_cached = details.get("cached_tokens")
+
+    def _as_int(v):
+        if v is None:
+            return None
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return None
+
+    tokens_in = _as_int(tokens_in)
+    tokens_out = _as_int(tokens_out)
+    tokens_cached = _as_int(tokens_cached)
+    # cache_read_input_tokens is extra cached input, not already inside input_tokens.
+    cache_read = _as_int(usage.get("cache_read_input_tokens"))
+    if cache_read:
+        tokens_in = (tokens_in or 0) + cache_read
+        tokens_cached = (tokens_cached or 0) + cache_read
+    if tokens_in is None and tokens_out is None and tokens_cached is None:
+        return None, None, None
+    return tokens_in, tokens_out, tokens_cached
+
+
 async def _write_jw_metric(
     *,
     agent_id: str,
@@ -744,30 +839,32 @@ async def _write_jw_metric(
     duration_ms: int,
     tool_calls_made: int = 0,
     succeeded: bool = True,
+    tokens_cached: int | None = None,
 ) -> None:
     """Write one JouleWork metric row. Never raises — failures are logged only."""
     try:
         from src.memory.database import get_db
         from src.models.pricing import estimate_llm_cost
-        tokens_total = (tokens_in or 0) + (tokens_out or 0)
+        if tokens_in is None or tokens_out is None:
+            tokens_total = None
+        else:
+            tokens_total = tokens_in + tokens_out
         duration_s = duration_ms / 1000.0
         jw_score = round(tokens_total * duration_s, 4) if tokens_total else None
-        # Close-enough dollar estimate from the semi-live price map (#183).
-        # None for unpriced models; real 0.0 for local ollama.
-        cost_usd = estimate_llm_cost(provider, model_used, tokens_in, tokens_out)
+        cost_usd = estimate_llm_cost(
+            provider, model_used, tokens_in, tokens_out, tokens_cached=tokens_cached
+        )
         async with get_db() as conn:
             await conn.execute(
                 """INSERT INTO jw_metrics
                    (agent_id, operation_type, operation_label, model_used, provider,
-                    tokens_in, tokens_out, tokens_total, duration_ms, tool_calls_made,
+                    tokens_in, tokens_out, tokens_cached, tokens_total, duration_ms, tool_calls_made,
                     succeeded, jw_score, cost_usd)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (agent_id, operation_type, operation_label, model_used, provider,
-                 tokens_in, tokens_out, tokens_total or None,
+                 tokens_in, tokens_out, tokens_cached, tokens_total,
                  duration_ms, tool_calls_made, succeeded, jw_score, cost_usd),
             )
-        # Fold this call into the flow profile (rolling avg of LLM tokens),
-        # so the pre-flight estimator self-updates as runs accrue (#183).
         if succeeded and tokens_total:
             from src.models.flow_profiles import record_llm
             await record_llm(operation_label, tokens_total)
@@ -876,13 +973,11 @@ async def invoke_with_fallback(
             duration_ms = int((time.monotonic() - t0) * 1000)
             content = (response.content or "").strip()
             if content:
-                usage = getattr(response, "usage_metadata", {}) or {}
-                meta = getattr(response, "response_metadata", {}) or {}
+                tokens_in, tokens_out, tokens_cached = parse_llm_usage(response)
                 await _write_jw_metric(
                     agent_id=agent_id, operation_type=operation_type, operation_label=label,
                     model_used=model_str, provider=provider,
-                    tokens_in=usage.get("input_tokens") or meta.get("prompt_eval_count"),
-                    tokens_out=usage.get("output_tokens") or meta.get("eval_count"),
+                    tokens_in=tokens_in, tokens_out=tokens_out, tokens_cached=tokens_cached,
                     duration_ms=duration_ms, succeeded=True,
                 )
                 print(

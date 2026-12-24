@@ -133,32 +133,49 @@ def reload_prices() -> dict:
 # Estimators — pure, no network, safe to call in the logging hot path
 # =============================================================================
 
-def llm_rates(provider: str, model_string: str) -> tuple[float, float] | None:
-    """Return (in_per_million, out_per_million) for a model, or None if unknown.
+def llm_rates(provider: str, model_string: str) -> tuple[float, float, float | None] | None:
+    """Return (in_per_million, out_per_million, cached_or_none) or None if unknown.
 
     Falls back to a provider-level '*' wildcard entry (used for ollama, where
-    every local model is $0).
+    every local model is $0). cached is None when the map has no cached rate.
     """
     table = get_price_map().get("llm", {}).get((provider or "").lower(), {})
     entry = table.get(model_string) or table.get("*")
     if not entry:
         return None
-    return float(entry.get("in", 0.0)), float(entry.get("out", 0.0))
+    cached = entry.get("cached")
+    cached_f = float(cached) if cached is not None else None
+    return float(entry.get("in", 0.0)), float(entry.get("out", 0.0)), cached_f
 
 
 def estimate_llm_cost(provider: str, model_string: str,
-                      tokens_in: int | None, tokens_out: int | None) -> float | None:
+                      tokens_in: int | None, tokens_out: int | None,
+                      tokens_cached: int | None = None) -> float | None:
     """Estimate USD cost of one LLM call. None when the model is unpriced.
 
     A None return means "we don't know" (leave cost_usd NULL) rather than
     guessing $0 — except local ollama, which is a real $0 via the '*' entry.
+    Missing usage is NULL, not $0. A row with cached tokens and no cached rate
+    is NULL for the whole price, not a part-price.
+    tokens_in is all input; tokens_cached is the cached part of it.
     """
+    if tokens_in is None or tokens_out is None:
+        return None
     rates = llm_rates(provider, model_string)
     if rates is None:
         return None
-    rate_in, rate_out = rates
-    cost = ((tokens_in or 0) / 1_000_000.0) * rate_in \
-        + ((tokens_out or 0) / 1_000_000.0) * rate_out
+    rate_in, rate_out, rate_cached = rates
+    cached = int(tokens_cached or 0)
+    if cached < 0:
+        cached = 0
+    if tokens_cached and tokens_cached > 0 and rate_cached is None:
+        return None
+    fresh = tokens_in - cached
+    if fresh < 0:
+        fresh = 0
+    cost = (fresh / 1_000_000.0) * rate_in \
+        + (cached / 1_000_000.0) * (rate_cached or 0.0) \
+        + (tokens_out / 1_000_000.0) * rate_out
     return round(cost, 6)
 
 

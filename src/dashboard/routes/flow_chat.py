@@ -26,7 +26,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from src.config import get_primary_agent_id, load_models_registry
-from src.models.provider import get_model_client, _write_jw_metric, _resolve_model_string
+from src.models.provider import get_model_client, _write_jw_metric, _resolve_model_string, parse_llm_usage
 from src.env import env
 
 router = APIRouter()
@@ -218,10 +218,7 @@ async def flow_chat(request: Request):
             return JSONResponse({"error": "Model returned empty response"}, status_code=502)
 
         # Track JW metric
-        usage = getattr(response, "usage_metadata", {}) or {}
-        meta = getattr(response, "response_metadata", {}) or {}
-        tokens_in = usage.get("input_tokens") or meta.get("prompt_eval_count")
-        tokens_out = usage.get("output_tokens") or meta.get("eval_count")
+        tokens_in, tokens_out, tokens_cached = parse_llm_usage(response)
         await _write_jw_metric(
             agent_id=agent_id,
             operation_type="flow",
@@ -232,6 +229,7 @@ async def flow_chat(request: Request):
             provider=provider,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
+            tokens_cached=tokens_cached,
             duration_ms=duration_ms,
             succeeded=True,
         )

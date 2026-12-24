@@ -196,6 +196,7 @@ async def get_jw_summary(days: int = 7) -> str:
                      AVG(tokens_total) as avg_tokens,
                      AVG(duration_ms) as avg_duration_ms,
                      SUM(CASE WHEN NOT succeeded THEN 1 ELSE 0 END) as failures,
+                     COUNT(*) FILTER (WHERE tokens_in IS NULL AND tokens_out IS NULL) as no_usage,
                      COUNT(DISTINCT model_used) as models_used,
                      array_agg(DISTINCT model_used) as model_list
                    FROM jw_metrics
@@ -225,9 +226,15 @@ async def get_jw_summary(days: int = 7) -> str:
         for r in rows:
             fail_pct = (r["failures"] / max(r["total_calls"], 1)) * 100
             models = ", ".join(r["model_list"]) if r["model_list"] else "none"
+            no_u = int(r["no_usage"] or 0)
+            usage_bit = (
+                f"{no_u} no usage"
+                if r["total_tokens"] is None and no_u
+                else f"{r['total_tokens'] or 0:,} tokens (avg {r['avg_tokens'] or 0:.0f})"
+            )
             lines.append(
                 f"  {r['agent_id']}: {r['total_calls']} calls, "
-                f"{r['total_tokens'] or 0:,} tokens (avg {r['avg_tokens'] or 0:.0f}), "
+                f"{usage_bit}, "
                 f"avg {r['avg_duration_ms'] or 0:.0f}ms, "
                 f"{r['failures']} failures ({fail_pct:.1f}%), "
                 f"models: {models}"
