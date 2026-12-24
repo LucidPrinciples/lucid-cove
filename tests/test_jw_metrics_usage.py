@@ -46,7 +46,7 @@ def test_parse_from_response_metadata():
             "token_usage": {
                 "input_tokens": 50,
                 "output_tokens": 7,
-                "cache_read_input_tokens": 12,
+                "cached_tokens": 12,
             }
         },
     )
@@ -85,6 +85,27 @@ def test_provider_of_client_ollama():
         pass
 
     assert provider_of_client(ChatOllama()) == "ollama"
+
+def test_unknown_client_is_not_ollama():
+    class ChatSomethingNew:
+        pass
+
+    assert provider_of_client(ChatSomethingNew()) == "unknown"
+    assert estimate_llm_cost("unknown", "new-model", 10, 10) is None
+
+
+def test_cache_read_is_added_to_all_input():
+    tokens_in, tokens_out, tokens_cached = parse_llm_usage(
+        {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": 900,
+        }
+    )
+    assert tokens_in == 1000
+    assert tokens_cached == 900
+    assert tokens_out == 20
+
 
 
 def test_grok_list_price_uses_cached_rate():

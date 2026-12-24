@@ -760,7 +760,7 @@ def provider_of_client(model) -> str:
         return "openrouter"
     if name == "ChatOpenAI":
         return "openrouter"
-    return "ollama"
+    return "unknown"
 
 
 def parse_llm_usage(source) -> tuple[int | None, int | None, int | None]:
@@ -784,7 +784,7 @@ def parse_llm_usage(source) -> tuple[int | None, int | None, int | None]:
 
     keys_in = ("input_tokens", "prompt_tokens", "prompt_eval_count")
     keys_out = ("output_tokens", "completion_tokens", "eval_count")
-    keys_cached = ("cached_tokens", "cache_read_input_tokens")
+    keys_cached = ("cached_tokens",)
 
     tokens_in = None
     for k in keys_in:
@@ -817,6 +817,11 @@ def parse_llm_usage(source) -> tuple[int | None, int | None, int | None]:
     tokens_in = _as_int(tokens_in)
     tokens_out = _as_int(tokens_out)
     tokens_cached = _as_int(tokens_cached)
+    # cache_read_input_tokens is extra cached input, not already inside input_tokens.
+    cache_read = _as_int(usage.get("cache_read_input_tokens"))
+    if cache_read:
+        tokens_in = (tokens_in or 0) + cache_read
+        tokens_cached = (tokens_cached or 0) + cache_read
     if tokens_in is None and tokens_out is None and tokens_cached is None:
         return None, None, None
     return tokens_in, tokens_out, tokens_cached
