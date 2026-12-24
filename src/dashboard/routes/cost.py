@@ -215,6 +215,7 @@ async def cost_report(days: int = 7, group_by: str = "flow"):
             result = await conn.execute(
                 f"""SELECT {col} AS bucket,
                            COUNT(*) AS calls,
+                           COUNT(*) FILTER (WHERE tokens_in IS NULL AND tokens_out IS NULL) AS no_usage,
                            COALESCE(SUM(cost_usd), 0) AS cost_usd,
                            COALESCE(SUM(tokens_total), 0) AS tokens
                     FROM jw_metrics
@@ -227,6 +228,7 @@ async def cost_report(days: int = 7, group_by: str = "flow"):
             rows = await result.fetchall()
             out = []
             total = 0.0
+            no_usage_calls = 0
             for r in rows:
                 d = dict(r)
                 for k, v in d.items():
@@ -235,8 +237,11 @@ async def cost_report(days: int = 7, group_by: str = "flow"):
                     elif v is not None and hasattr(v, "__float__"):
                         d[k] = float(v)
                 total += d.get("cost_usd") or 0.0
+                no_usage_calls += int(d.get("no_usage") or 0)
                 out.append(d)
         return {"days": days, "group_by": group_by,
-                "total_cost_usd": round(total, 4), "rows": out}
+                "total_cost_usd": round(total, 4),
+                "no_usage_calls": no_usage_calls,
+                "rows": out}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)

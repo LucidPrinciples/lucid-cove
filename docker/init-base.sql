@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS jw_metrics (
     provider        TEXT NOT NULL,
     tokens_in       INTEGER,
     tokens_out      INTEGER,
+    tokens_cached   INTEGER,
     tokens_total    INTEGER,
     duration_ms     INTEGER NOT NULL,
     tool_calls_made INTEGER DEFAULT 0,
