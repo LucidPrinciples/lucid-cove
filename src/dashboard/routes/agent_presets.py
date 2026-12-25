@@ -28,7 +28,8 @@ log = logging.getLogger(__name__)
 
 # In the container, docker/entrypoint.sh merges ONLY /cove-core/src -> /app/src;
 # data/ is NOT copied, it stays on the read-only cove-core mount at /cove-core/data
-# (same place FRAMEWORK_DIR = /cove-core/data/knowledge-base lives). Locally (running
+# (presets JSON lives there; the knowledge base the app reads is the synced copy
+# under DATA_DIR, with /cove-core/data/knowledge-base as fallback). Locally (running
 # from the repo) resolve relative to the repo root instead. No data is duplicated here
 # — these are just the places the one JSON file can physically be.
 def _candidate_paths():

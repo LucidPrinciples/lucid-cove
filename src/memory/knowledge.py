@@ -40,7 +40,6 @@ from src.memory.database import get_db
 # Framework docs — hub-owned KB synced into each Cove (#135); resolved synced-first
 # (repo-bundled copy only as a founder/dev fallback). Re-resolved at populate time.
 from src.knowledge.kb_paths import resolve_kb_dir
-FRAMEWORK_DIR = resolve_kb_dir()
 
 # Reference tier docs — only available to agents with full vault access (e.g. Stuart)
 # Agents without these paths simply skip them (existence checked at index time)

@@ -1598,6 +1598,13 @@ async def api_kb_sync(request: Request, force: bool = False):
     return await sync_kb(force=force)
 
 
+@router.get("/api/admin/kb/status")
+async def api_kb_status():
+    """Which KB folder is in use, its version, and last sync. Admin only."""
+    from src.knowledge.kb_paths import kb_status
+    return kb_status()
+
+
 @router.get("/api/admin/nextcloud/status")
 async def nc_status():
     """Check Nextcloud connectivity and admin access."""
