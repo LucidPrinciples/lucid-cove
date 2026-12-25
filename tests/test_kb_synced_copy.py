@@ -296,3 +296,258 @@ async def test_refused_manifest_path_is_download_error(tmp_path, monkeypatch):
     assert result["ok"] is False
     assert result["step"] == "download"
     assert not local_kb_dir().exists()
+
+
+# --- Cowork extra checks (PR 547 follow-up) ---
+
+BODY_V1 = b'## A\n### Peace\n- "v1"\n'
+BODY_V2 = b'## A\n### Peace\n- "v2"\n'
+
+
+class _Resp2:
+    def __init__(self, status=200, payload=None, content=b""):
+        self.status_code = status
+        self._p = payload
+        self.content = content
+        self.text = content.decode() if isinstance(content, (bytes, bytearray)) else str(content)
+
+    def json(self):
+        return self._p
+
+
+def _make_client(state):
+    class C:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, **k):
+            if url.endswith("manifest.json"):
+                state["manifest_gets"] += 1
+                return _Resp2(
+                    200,
+                    payload={
+                        "kb_version": state["version"],
+                        "signature": "x",
+                        "files": [{
+                            "path": "tuning-keys.md",
+                            "sha256": state.get("sha") or hashlib.sha256(state["body"]).hexdigest(),
+                        }],
+                    },
+                )
+            if "/kb/files/" in url:
+                state["file_gets"] += 1
+                return _Resp2(200, content=state["body"])
+            if url.endswith(".kb-version"):
+                m = state.get("nc_marker")
+                return _Resp2(200, content=m.encode()) if m else _Resp2(404)
+            return _Resp2(404)
+
+        async def put(self, url, **k):
+            state["puts"].append(url)
+            if state.get("nc_down"):
+                raise OSError("[Errno -3] Temporary failure in name resolution")
+            content = k.get("content", b"")
+            if url.endswith(".kb-version"):
+                state["nc_marker"] = content.decode() if isinstance(content, (bytes, bytearray)) else str(content)
+            return _Resp2(201)
+
+        async def request(self, *a, **k):
+            return _Resp2(201)
+
+    return C
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    import httpx
+    import src.knowledge.kb_sync as ks
+
+    data = tmp_path / "data"
+    data.mkdir()
+    fb = tmp_path / "repo-kb"
+    fb.mkdir()
+    (fb / "tuning-keys.md").write_text("july", encoding="utf-8")
+    monkeypatch.setenv("DATA_DIR", str(data))
+    for v in ("FRAMEWORK_DIR", "SHARED_FRAMEWORK_DIR", "NEXTCLOUD_ADMIN_PASSWORD"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(kb_paths, "_fallback_dirs", lambda: [fb])
+    monkeypatch.setattr(ks, "PUBLIC_KEY_PEM", "dummy")
+    monkeypatch.setattr(ks, "_verify_manifest", lambda m: True)
+    monkeypatch.setattr(ks, "MANIFEST_URL", "https://example.test/kb/manifest.json")
+    monkeypatch.setattr(ks, "NC_URL", "")
+    monkeypatch.setattr(ks, "NC_ADMIN_PASSWORD", "")
+    async def _no_ensure(*a, **k):
+        return None
+    monkeypatch.setattr(ks, "_ensure_steward_kb", _no_ensure)
+    state = {
+        "version": "v1",
+        "body": BODY_V1,
+        "manifest_gets": 0,
+        "file_gets": 0,
+        "puts": [],
+    }
+    monkeypatch.setattr(httpx, "AsyncClient", _make_client(state))
+
+    def nc_on():
+        monkeypatch.setattr(ks, "NC_URL", "http://nextcloud:80")
+        monkeypatch.setattr(ks, "NC_ADMIN_PASSWORD", "x")
+        monkeypatch.setenv("NEXTCLOUD_URL", "http://nextcloud:80")
+        monkeypatch.setenv("NEXTCLOUD_ADMIN_PASSWORD", "x")
+
+    return ks, state, nc_on
+
+
+@pytest.mark.asyncio
+async def test_failed_hash_leaves_last_good_copy(box):
+    ks, st, _ = box
+    assert (await ks.sync_kb())["synced"] is True
+    st.update(version="v2", body=BODY_V2, sha="0" * 64)
+    r = await ks.sync_kb()
+    assert r["ok"] is False and r["step"] == "download"
+    assert r["error"].startswith("download:")
+    assert (local_kb_dir() / "tuning-keys.md").read_bytes() == BODY_V1
+    assert kb_status()["version"] == "v1" and not local_kb_next().exists()
+
+
+@pytest.mark.asyncio
+async def test_mirror_behind_is_retried_without_downloading_again(box):
+    ks, st, nc_on = box
+    await ks.sync_kb()
+    nc_on()
+    st["nc_down"] = True
+    n = st["file_gets"]
+    r = await ks.sync_kb()
+    assert r["ok"] is True and r["synced"] is False and r["nextcloud"] == "error"
+    assert st["file_gets"] == n
+    st["nc_down"] = False
+    st["puts"].clear()
+    r = await ks.sync_kb()
+    assert r["nextcloud"] == "ok" and st["file_gets"] == n
+    assert any(u.endswith("tuning-keys.md") for u in st["puts"]) and st["nc_marker"] == "v1"
+    st["puts"].clear()
+    r = await ks.sync_kb()
+    assert r["nextcloud"] == "up-to-date" and st["puts"] == []
+
+
+@pytest.mark.asyncio
+async def test_first_start_after_pull_mirror_already_current(box):
+    ks, st, nc_on = box
+    nc_on()
+    st["nc_marker"] = "v1"
+    r = await ks.sync_kb()
+    assert r["ok"] and r["synced"] and r["nextcloud"] == "up-to-date" and st["puts"] == []
+    assert resolve_kb_file("tuning-keys.md").read_bytes() == BODY_V1
+    assert kb_status()["source"] == "synced"
+
+
+@pytest.mark.asyncio
+async def test_killed_between_renames_then_next_sync_heals(box):
+    ks, st, _ = box
+    await ks.sync_kb()
+    st.update(version="v2", body=BODY_V2)
+    ks.write_staging_tree(
+        [("tuning-keys.md", BODY_V2)],
+        "v2",
+        [{"path": "tuning-keys.md", "sha256": hashlib.sha256(BODY_V2).hexdigest()}],
+    )
+    local_kb_dir().rename(local_kb_prev())
+    assert resolve_kb_file("tuning-keys.md").read_bytes() == BODY_V1
+    r = await ks.sync_kb()
+    assert r["ok"] and r["synced"] and r["version"] == "v2"
+    assert (local_kb_dir() / "tuning-keys.md").read_bytes() == BODY_V2
+    assert not local_kb_prev().exists() and not local_kb_next().exists()
+
+
+@pytest.mark.asyncio
+async def test_half_written_next_is_never_served(box):
+    ks, st, _ = box
+    await ks.sync_kb()
+    nxt = local_kb_next()
+    nxt.mkdir()
+    (nxt / "tuning-keys.md").write_bytes(BODY_V2)
+    assert not is_complete_kb(nxt)
+    assert resolve_kb_file("tuning-keys.md").read_bytes() == BODY_V1
+
+
+@pytest.mark.asyncio
+async def test_manifest_failure_text(box, monkeypatch):
+    ks, st, _ = box
+    import httpx
+
+    class Down:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, *a, **k):
+            raise OSError("[Errno -3] Temporary failure in name resolution")
+
+    monkeypatch.setattr(httpx, "AsyncClient", Down)
+    r = await ks.sync_kb()
+    assert r["ok"] is False and r["step"] == "manifest"
+    assert r["error"].startswith("manifest:")
+
+
+def test_status_before_first_sync_with_nextcloud(box):
+    ks, st, nc_on = box
+    nc_on()
+    stt = kb_status()
+    assert stt["nextcloud"] == "unknown"
+
+
+def test_zero_length_file_does_not_skip(box, tmp_path):
+    live = local_kb_dir()
+    live.mkdir(parents=True)
+    (live / "tuning-keys.md").write_bytes(b"")
+    (live / ".kb-version").write_text("v1\n", encoding="utf-8")
+    (live / ".kb-manifest.json").write_text(
+        json.dumps({"kb_version": "v1", "files": [{"path": "tuning-keys.md", "sha256": "ab"}]}),
+        encoding="utf-8",
+    )
+    assert is_complete_kb(live)
+    from src.knowledge.kb_sync import _local_matches_published
+    assert _local_matches_published("v1", [{"path": "tuning-keys.md", "sha256": "ab"}]) is False
+
+
+def test_damaged_live_does_not_clobber_good_prev(tmp_path, monkeypatch):
+    data, fallback = _isolate(tmp_path, monkeypatch)
+    _plant(local_kb_prev(), "v1", {"tuning-keys.md": "good-v1"})
+    live = local_kb_dir()
+    live.mkdir(parents=True)
+    (live / "tuning-keys.md").write_text("truncated", encoding="utf-8")
+    write_staging_tree(
+        [("tuning-keys.md", b"good-v2")],
+        "v2",
+        [{"path": "tuning-keys.md", "sha256": hashlib.sha256(b"good-v2").hexdigest()}],
+    )
+    assert is_complete_kb(local_kb_prev())
+    assert swap_local_kb()
+    assert (local_kb_dir() / "tuning-keys.md").read_text(encoding="utf-8") == "good-v2"
+    assert not local_kb_prev().exists()
+
+
+def test_incomplete_next_leaves_good_prev(tmp_path, monkeypatch):
+    data, fallback = _isolate(tmp_path, monkeypatch)
+    _plant(local_kb_prev(), "v1", {"tuning-keys.md": "good-v1"})
+    live = local_kb_dir()
+    live.mkdir(parents=True)
+    (live / "tuning-keys.md").write_text("truncated", encoding="utf-8")
+    nxt = local_kb_next()
+    nxt.mkdir()
+    (nxt / "tuning-keys.md").write_bytes(b"half")
+    assert not swap_local_kb()
+    assert is_complete_kb(local_kb_prev())
+    folder, source = resolve_kb_source()
+    assert source == "synced"
+    assert (folder / "tuning-keys.md").read_text(encoding="utf-8") == "good-v1"

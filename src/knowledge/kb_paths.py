@@ -217,11 +217,11 @@ def read_nc_last() -> str:
         return "not_configured"
     try:
         val = nc_last_path().read_text(encoding="utf-8").strip()
-        if val in ("ok", "up-to-date", "not_configured", "error"):
+        if val in ("ok", "up-to-date", "not_configured", "error", "unknown"):
             return val
     except OSError:
         pass
-    return "error"
+    return "unknown"
 
 
 def write_nc_last(status: str) -> None:

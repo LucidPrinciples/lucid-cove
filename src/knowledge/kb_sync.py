@@ -70,7 +70,11 @@ def _canonical_json(obj: dict) -> str:
 
 
 def _err(step: str, message: str) -> dict:
-    return {"ok": False, "synced": False, "error": message, "step": step}
+    text = str(message)
+    prefix = f"{step}: "
+    if not text.startswith(prefix):
+        text = prefix + text
+    return {"ok": False, "synced": False, "error": text, "step": step}
 
 
 def _verify_manifest(manifest: dict) -> bool:
@@ -121,24 +125,66 @@ def _local_version() -> str:
         return ""
 
 
+def _local_matches_published(version: str, file_entries: list) -> bool:
+    """True when the live tree is this version and every published file hashes."""
+    if not version or not file_entries:
+        return False
+    if _local_version() != version:
+        return False
+    live = local_kb_dir()
+    for item in file_entries:
+        if not isinstance(item, dict):
+            return False
+        rel = kb_rel_safe(item.get("path") or "")
+        if not rel:
+            return False
+        want = (item.get("sha256") or "").strip()
+        if not want:
+            return False
+        path = live / rel
+        try:
+            body = path.read_bytes()
+        except OSError:
+            return False
+        if hashlib.sha256(body).hexdigest() != want:
+            return False
+    return True
+
+
 def swap_local_kb() -> bool:
     """Promote knowledge-base.next to live. Returns False if the live tree is gone.
 
     Between the two renames there is no live folder; heal_local_kb / the resolver
-    treat a complete .prev as the last good copy.
+    treat a complete .prev as the last good copy. A damaged live folder is set
+    aside rather than overwriting a complete .prev.
     """
+    from src.knowledge.kb_paths import data_dir
+
     live = local_kb_dir()
     nxt = local_kb_next()
     prev = local_kb_prev()
+    damaged = data_dir() / "knowledge-base.damaged"
     if not is_complete_kb(nxt):
         return False
     if live.exists():
+        if is_complete_kb(live):
+            if prev.exists():
+                shutil.rmtree(prev, ignore_errors=True)
+            live.rename(prev)
+        elif is_complete_kb(prev):
+            if damaged.exists():
+                shutil.rmtree(damaged, ignore_errors=True)
+            live.rename(damaged)
+        else:
+            if prev.exists():
+                shutil.rmtree(prev, ignore_errors=True)
+            live.rename(prev)
+    nxt.rename(live)
+    if is_complete_kb(live):
         if prev.exists():
             shutil.rmtree(prev, ignore_errors=True)
-        live.rename(prev)
-    nxt.rename(live)
-    if prev.exists():
-        shutil.rmtree(prev, ignore_errors=True)
+        if damaged.exists():
+            shutil.rmtree(damaged, ignore_errors=True)
     return is_complete_kb(live)
 
 
@@ -218,7 +264,10 @@ async def _mirror_nextcloud(client: httpx.AsyncClient, version: str, files: list
 
 
 async def _sync_kb_inner(force: bool = False) -> dict:
-    heal_local_kb()
+    try:
+        heal_local_kb()
+    except Exception as e:
+        return _err("local write", str(e))
 
     if not PUBLIC_KEY_PEM:
         return _err("manifest", "LP_KB_PUBLIC_KEY not set")
@@ -242,8 +291,7 @@ async def _sync_kb_inner(force: bool = False) -> dict:
             file_entries = manifest.get("files", [])
             base = MANIFEST_URL.rsplit("/", 1)[0]
 
-            local_current = _local_version()
-            skip_local = bool(version and local_current == version and is_complete_kb(local_kb_dir()) and not force)
+            skip_local = bool(not force and _local_matches_published(version, file_entries))
 
             written_files: list[tuple[str, bytes]] = []
             manifest_files = []
@@ -335,4 +383,7 @@ async def sync_kb(force: bool = False) -> dict:
     ok means the local copy is current. synced means the local copy changed this run.
     """
     async with _SYNC_LOCK:
-        return await _sync_kb_inner(force=force)
+        try:
+            return await _sync_kb_inner(force=force)
+        except Exception as e:
+            return _err("local write", str(e))
