@@ -421,40 +421,42 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"{ts()} [app] Vault archive indexing skipped: {e}")
 
-    # CF-6: mirror the canonical KB from the hub Drop into Nextcloud at standup,
-    # not only at the 06:05 scheduler run, so a fresh Cove populates its NC KB
-    # immediately. sync_kb() self-guards (no-ops when NC isn't configured or the
-    # verify-key isn't set) and never raises, so this is safe to always kick.
+    # CF-6: pull the signed KB into the local copy the app reads (and the
+    # Nextcloud mirror when configured) at standup, not only at 06:05.
+    try:
+        from src.knowledge.kb_paths import kb_status
+        st = kb_status()
+        print(f"{ts()} [kb] source={st.get('source')} dir={st.get('dir')} "
+              f"version={st.get('version')} nextcloud={st.get('nextcloud')}")
+    except Exception as e:
+        print(f"{ts()} [kb] status unavailable: {e}")
     kb_sync_task = None
     async def _kb_standup_sync():
-        # CF-6b: on a FRESH install Nextcloud's first boot installs itself (minutes),
-        # so a single shot at +20s fails and the box has no KB until the 06:05 run —
-        # the "WebDAV error: 404" a brand-new Cove hit opening the Knowledge Base.
-        # Retry with backoff until the sync settles (synced or up-to-date), then stop.
+        # CF-6b: on a FRESH install Nextcloud's first boot installs itself (minutes).
+        # ok means the local copy is current; nextcloud=error keeps the ladder so
+        # the mirror is retried without downloading the local copy again.
         delays = (20, 40, 60, 120, 180, 300, 300, 600, 600)   # ~37 min of cover
         for attempt, delay in enumerate(delays, 1):
             await asyncio.sleep(delay)
             try:
                 from src.knowledge.kb_sync import sync_kb
                 result = await sync_kb()
-                if result.get("ok"):
+                nc = result.get("nextcloud")
+                if result.get("ok") and nc != "error":
                     if result.get("synced"):
                         print(f"{ts()} [app] KB standup sync -> "
                               f"{str(result.get('version',''))[:12]} "
                               f"({len(result.get('files', []))} files, "
                               f"attempt {attempt})")
-                        # C3-2: new KB files just landed — re-kick the vector
-                        # index (idempotent, hash-guarded) so search doesn't
-                        # serve a boot-time index of the pre-sync files.
                         try:
                             from src.memory.knowledge import populate_knowledge_base
                             asyncio.create_task(populate_knowledge_base())
                         except Exception:
                             pass
-                    return   # synced or up-to-date — settled either way
+                    return
                 print(f"{ts()} [app] KB standup sync attempt {attempt} "
-                      f"not applied (will retry): "
-                      f"{result.get('error') or result.get('skipped')}")
+                      f"not settled (will retry): "
+                      f"{result.get('error') or result.get('nc_error') or nc}")
             except Exception as e:
                 print(f"{ts()} [app] KB standup sync attempt {attempt} "
                       f"errored (will retry): {e}")

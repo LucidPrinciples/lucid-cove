@@ -11,8 +11,6 @@ SPEC-CRITICAL: quantum selection uses centralized chain from src.utils.quantum.
 """
 
 import re
-from pathlib import Path
-
 from src.utils.quantum import fetch_quantum_random as _fetch_quantum_random
 from src.memory.database import get_db, get_recent_echoes, get_echo_count
 from src.agents.identity import load_agents_config, get_full_name
@@ -50,28 +48,31 @@ def _extract_value(text: str, pattern: str) -> float | None:
 
 # Parsed from tuning-keys.md: {frequency: [(principle, tuning_key), ...]}
 _CANON_TUNING_CACHE: dict | None = None
+_CANON_TUNING_CACHE_KEY: tuple | None = None
 
 
 def _parse_tuning_keys() -> dict[str, list[tuple[str, str]]]:
     """Parse tuning-keys.md into {frequency: [(principle, tuning_key), ...]}."""
-    global _CANON_TUNING_CACHE
-    if _CANON_TUNING_CACHE is not None:
+    global _CANON_TUNING_CACHE, _CANON_TUNING_CACHE_KEY
+    from src.knowledge.kb_paths import resolve_kb_file
+
+    keys_path = resolve_kb_file("tuning-keys.md")
+    try:
+        mtime = keys_path.stat().st_mtime if keys_path.exists() else None
+    except OSError:
+        mtime = None
+    cache_key = (str(keys_path), mtime)
+    if _CANON_TUNING_CACHE is not None and _CANON_TUNING_CACHE_KEY == cache_key:
         return _CANON_TUNING_CACHE
 
-    # cove-core canonical source first, then config fallback
-    paths = [
-        Path("/cove-core/data/knowledge-base/tuning-keys.md"),
-        Path("config/tuning-keys.md"),
-    ]
     content = None
-    for p in paths:
-        if p.exists():
-            content = p.read_text()
-            break
+    if keys_path.exists():
+        content = keys_path.read_text()
 
     if not content:
         print(f"{ts_log()} [ltp] WARNING: tuning-keys.md not found — canon self-tune unavailable")
         _CANON_TUNING_CACHE = {}
+        _CANON_TUNING_CACHE_KEY = cache_key
         return _CANON_TUNING_CACHE
 
     result: dict[str, list[tuple[str, str]]] = {}
@@ -95,6 +96,7 @@ def _parse_tuning_keys() -> dict[str, list[tuple[str, str]]]:
             result[current_frequency].append((current_principle, quote))
 
     _CANON_TUNING_CACHE = result
+    _CANON_TUNING_CACHE_KEY = cache_key
     freq_count = len(result)
     entry_count = sum(len(v) for v in result.values())
     print(f"{ts_log()} [ltp] Parsed tuning-keys.md: {freq_count} frequencies, {entry_count} tuning keys")

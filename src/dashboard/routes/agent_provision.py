@@ -26,14 +26,7 @@ router = APIRouter()
 
 # ── Framework data (loaded once) ────────────────────────────────────────────
 
-_TUNING_KEYS_PATH = Path("/app/data/knowledge-base/tuning-keys.md")
-_CANON_PATH = Path("/app/data/knowledge-base/lucid-canon.md")
-# Fallback paths for dev/local
-_TUNING_KEYS_FALLBACK = Path(__file__).parent.parent.parent.parent / "data" / "knowledge-base" / "tuning-keys.md"
-_CANON_FALLBACK = Path(__file__).parent.parent.parent.parent / "data" / "knowledge-base" / "lucid-canon.md"
-
-# Cove-core KB path (mounted in container)
-_COVECORE_KB = Path("/cove-core/data/knowledge-base")
+from src.knowledge.kb_paths import resolve_kb_file
 
 FREQUENCIES = {
     "Peace":       {"color": "#5ce1e6", "essence": "Stillness, flow, surrender to what is"},
@@ -61,17 +54,17 @@ TEAM_ARCHETYPES = [
 
 def _load_tuning_keys() -> str:
     """Load tuning keys markdown for AI context."""
-    for path in [_TUNING_KEYS_PATH, _COVECORE_KB / "tuning-keys.md", _TUNING_KEYS_FALLBACK]:
-        if path.exists():
-            return path.read_text(encoding="utf-8")
+    path = resolve_kb_file("tuning-keys.md")
+    if path.exists():
+        return path.read_text(encoding="utf-8")
     return ""
 
 
 def _load_canon() -> str:
     """Load Canon lyrics for AI context."""
-    for path in [_CANON_PATH, _COVECORE_KB / "lucid-canon.md", _CANON_FALLBACK]:
-        if path.exists():
-            return path.read_text(encoding="utf-8")
+    path = resolve_kb_file("lucid-canon.md")
+    if path.exists():
+        return path.read_text(encoding="utf-8")
     return ""
 
 

@@ -35,9 +35,8 @@ PERSONAS_DIR = CONFIG_DIR / "personas"
 
 # Framework docs — hub-owned KB synced into each Cove (#135). Resolve at call time
 # (synced location first; repo-bundled / local copy only as a founder-dev fallback).
-from src.knowledge.kb_paths import resolve_kb_dir, resolve_kb_file
+from src.knowledge.kb_paths import resolve_kb_file
 _LOCAL_FRAMEWORK = CONFIG_DIR / "framework"
-FRAMEWORK_DIR = resolve_kb_dir()  # module-level default (kept for any external reference)
 
 def load_framework_doc(filename: str) -> Optional[str]:
     """Load a framework document from the synced KB (repo-bundled/local as fallback)."""
