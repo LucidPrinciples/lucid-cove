@@ -153,6 +153,21 @@ def test_mini_player_bar_is_a_scrubber_clear_of_the_buttons():
     assert "padding-top: 22px;" in css
 
 
+def test_session_marks_follow_the_account():
+    js = (SHELL / "sessions.js").read_text()
+    adapter = (SHELL / "adapter.js").read_text()
+    mark = js[js.index("function lockBadge") : js.index("function menuRow")]
+    assert "if (isPro()) return null;" in mark
+    assert 'lockBadge("ss-badge ss-badge-lock")' in mark
+    assert 'if (!canPlay(s)) card.append(lockBadge("home-lock"));' in js
+    assert "open ? PLAY_SVG : LOCK_BIG_SVG" in js
+    assert '"pro-badge"' not in js
+    assert 'document.dispatchEvent(new Event("lt:tier"))' in adapter
+    assert 'document.addEventListener("lt:tier"' in js
+    assert ".ss-badge-lock" in (SHELL / "sessions.css").read_text()
+    assert "#pane-app .home-lock" in (SHELL / "free-tuner.css").read_text()
+
+
 def test_tier_is_read_again_when_the_app_comes_back():
     js = (SHELL / "adapter.js").read_text()
     assert "window.MCReady = loadPresence();" in js

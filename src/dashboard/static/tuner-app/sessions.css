@@ -157,6 +157,20 @@
   color: #f3c4b8;
 }
 
+/* Needs Pro, for a person without it: a lock, outlined, not the filled mark a Pro person wears. */
+#panel-sessions .ss-badge-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1px solid rgba(243, 196, 184, 0.45);
+  color: #f3c4b8;
+}
+
+#panel-sessions .ss-row-locked .ss-row-play {
+  border-color: rgba(243, 196, 184, 0.35);
+  color: #f3c4b8;
+}
+
 /* One session */
 
 #panel-sessions .ss-head {

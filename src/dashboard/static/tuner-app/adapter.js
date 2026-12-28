@@ -39,6 +39,8 @@
     window.MC.isTuner = level < 10;
     var badge = document.getElementById("tuneProBadge");
     if (badge) badge.hidden = level < 5;
+    // Screens that mark what needs Pro repaint from this.
+    try { document.dispatchEvent(new Event("lt:tier")); } catch (e) {}
   }
 
   function showUpgradeModal() {

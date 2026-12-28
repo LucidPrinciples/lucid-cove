@@ -10,6 +10,10 @@
     '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>';
   const MOON_SVG =
     '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>';
+  const LOCK_SVG =
+    '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const LOCK_BIG_SVG =
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
   const WORDS = {
     loadFail: "Couldn't load sessions.",
     lastKicker: "Your last session",
@@ -329,21 +333,35 @@
 
   // ── The Sessions menu ────────────────────────────────────────────────────
 
+  // A mark says what a tap will do for this person. Without Pro: FREE plays,
+  // a lock with PRO opens the Pro window. With Pro there are no marks: every
+  // session plays.
+  function lockBadge(cls) {
+    const b = el("span", cls);
+    b.innerHTML = LOCK_SVG;
+    b.append(el("span", "", WORDS.pro));
+    return b;
+  }
+
   function badge(s) {
+    if (isPro()) return null;
     return s.free
       ? el("span", "ss-badge ss-badge-free", WORDS.free)
-      : el("span", "ss-badge ss-badge-pro", WORDS.pro);
+      : lockBadge("ss-badge ss-badge-lock");
   }
 
   function menuRow(s) {
-    const row = el("button", "ss-row" + (s.free ? " ss-row-free" : ""));
+    const open = canPlay(s);
+    const row = el("button", "ss-row" + (s.free ? " ss-row-free" : "") + (open ? "" : " ss-row-locked"));
     row.type = "button";
     row.setAttribute("data-session", s.id);
     const play = el("span", "ss-row-play");
-    play.innerHTML = PLAY_SVG;
+    play.innerHTML = open ? PLAY_SVG : LOCK_BIG_SVG;
     const text = el("span", "ss-row-text");
     const top = el("span", "ss-row-top");
-    top.append(el("span", "ss-row-name", s.name), badge(s));
+    const mark = badge(s);
+    top.append(el("span", "ss-row-name", s.name));
+    if (mark) top.append(mark);
     text.append(
       top,
       el("span", "ss-row-intended", s.intended || ""),
@@ -481,8 +499,14 @@
     if (!b) return;
     const state = tuneState();
     b.hidden = state === "pro";
-    b.textContent = state === "used" ? WORDS.pro : WORDS.freeToday;
-    b.className = "ss-badge " + (state === "used" ? "ss-badge-pro" : "ss-badge-free");
+    b.replaceChildren();
+    if (state === "used") {
+      b.innerHTML = LOCK_SVG;
+      b.append(el("span", "", WORDS.pro));
+    } else {
+      b.textContent = WORDS.freeToday;
+    }
+    b.className = "ss-badge " + (state === "used" ? "ss-badge-lock" : "ss-badge-free");
   }
 
   function signalWords(raw) {
@@ -565,7 +589,7 @@
     const card = el("button", "home-session-card");
     card.type = "button";
     card.setAttribute("data-session", s.id);
-    if (!s.free) card.append(el("span", "pro-badge", WORDS.pro));
+    if (!canPlay(s)) card.append(lockBadge("home-lock"));
     card.append(
       el("span", "home-session-card-name", s.name),
       el("span", "home-session-card-meta", metaLine(s, false))
@@ -655,6 +679,15 @@
 
   $("session-end-again")?.addEventListener("click", () => {
     if (openId) start(openId);
+  });
+
+  // The account's tier was read again (the app came back to the front).
+  document.addEventListener("lt:tier", () => {
+    if (!data) return;
+    const menu = $("sessions-menu");
+    if (menu && !menu.hidden && document.getElementById("panel-sessions") && !document.getElementById("panel-sessions").hidden) paintMenu();
+    paintTuneBadge();
+    paintHome();
   });
 
   window.loadSessionsTab = loadTab;
