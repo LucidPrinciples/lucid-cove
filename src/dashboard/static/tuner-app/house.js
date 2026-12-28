@@ -14,6 +14,9 @@
     if (path === "/tune") return { area: "tuner", which: "tune" };
     if (path === "/playlists") return { area: "tuner", which: "playlists" };
     if (path === "/deeper") return { area: "tuner", which: "deeper" };
+    if (path === "/sessions" || path.indexOf("/sessions/") === 0) {
+      return { area: "tuner", which: "sessions" };
+    }
     // Nav button is parked; /action is the unlisted workbench.
     if (path === "/action") return { area: "action" };
     return { area: "app" };
@@ -29,6 +32,7 @@
     if (route.area === "tuner") {
       if (route.which === "playlists") return "Playlists — Lucid Tuner";
       if (route.which === "deeper") return "Go Deeper — Lucid Tuner";
+      if (route.which === "sessions") return "Sessions | Lucid Tuner";
       return "Lucid Tuner — practice";
     }
     if (route.area === "observer") return "Observer — Lucid Cove on Hermes";
@@ -80,6 +84,7 @@
     if (route.area === "app") {
       paintHomeStreak();
       maybeOpenWelcome();
+      if (window.ltSessions) window.ltSessions.paintHome();
     }
     if (typeof otAudio !== "undefined" && otAudio && otAudio.src && typeof showMiniPlayer === "function") {
       showMiniPlayer();
@@ -104,6 +109,8 @@
       path === "/tune" ||
       path === "/playlists" ||
       path === "/deeper" ||
+      path === "/sessions" ||
+      path.startsWith("/sessions/") ||
       path === "/action" ||
       path === "/tools" ||
       path.startsWith("/tools/") ||
@@ -179,9 +186,12 @@
         return;
       }
       if (typeof _otSyncQueueToAudio === "function") _otSyncQueueToAudio();
-      const dest = typeof _otSource !== "undefined" && _otSource === "playlist"
+      const session = (typeof _otSource !== "undefined" && _otSource === "session" && window.ltSessions)
+        ? window.ltSessions.livePath()
+        : "";
+      const dest = session || (typeof _otSource !== "undefined" && _otSource === "playlist"
         ? "/playlists"
-        : "/tune";
+        : "/tune");
       showHouse(dest, "", true);
     });
     if (typeof MutationObserver === "function") {

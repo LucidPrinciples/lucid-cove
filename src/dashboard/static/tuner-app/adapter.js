@@ -53,7 +53,7 @@
         '<button type="button" class="lt-pro-close" aria-label="Close">&times;</button>' +
         '<p class="lt-pro-kicker">Go Deeper</p>' +
         '<h2 id="lt-pro-title">Unlimited Tune</h2>' +
-        '<p>Free is one Tune a day. Pro is unlimited Tune — same music, no extra platform.</p>' +
+        '<p>Free is one Tune a day. Pro is unlimited Tune and every session. Same music, no extra platform.</p>' +
         '<div class="lt-pro-price"><strong>$9</strong><span> /month</span></div>' +
         '<button type="button" class="lt-pro-cta" id="tfUpgradeProBtn">Start Pro</button>' +
         '<p class="lt-pro-fine">Cancel anytime. Instant access. Your music stays free forever.</p>' +

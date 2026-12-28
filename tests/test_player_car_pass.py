@@ -74,7 +74,7 @@ def test_stall_does_not_spend_the_error_cap():
     assert "_otWatchStall('stalled')" in stalled
     err = text[text.index("function _otResolveError") : text.index("function _otResumeAfterStop")]
     assert "OT_FAIL_CAP" in err
-    assert "otNext()" in err
+    assert "otNext(true)" in err
 
 
 def test_mobile_skips_preload_and_src_pause_is_marked():

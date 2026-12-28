@@ -3,6 +3,7 @@
     const path = (pathname || "/app").replace(/\/$/, "") || "/app";
     if (path === "/playlists") return "playlists";
     if (path === "/deeper") return "deeper";
+    if (path === "/sessions" || path.indexOf("/sessions/") === 0) return "sessions";
     if (path === "/tune") return "tune";
     return "app";
   }
@@ -22,6 +23,10 @@
       loadTuneFlow();
       return;
     }
+    if (which === "sessions" && typeof window.loadSessionsTab === "function") {
+      window.loadSessionsTab();
+      return;
+    }
     const ready = window.MCReady || Promise.resolve();
     ready.then(() => {
       if (which === "playlists" && typeof loadPlaylistsTab === "function") {
@@ -33,7 +38,7 @@
   window.showPanel = showPanel;
 
   window.switchToTab = function (id) {
-    const map = { home: "/app", tune: "/tune", playlists: "/playlists", "go-deeper": "/deeper" };
+    const map = { home: "/app", tune: "/tune", playlists: "/playlists", sessions: "/sessions", "go-deeper": "/deeper" };
     const path = map[id];
     if (!path) return;
     if (typeof lchGoto === "function") {

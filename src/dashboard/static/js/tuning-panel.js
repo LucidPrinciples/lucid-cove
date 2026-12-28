@@ -69,6 +69,10 @@ let _otLoadStamp = 0;
 let _otSource = 'lt';           // 'lt' | 'tune' | 'playlist'
 let _otOnTrackChange = null;
 let _otOnProgress = null;
+// A queue can be one long file with parts inside it (a session). Then next
+// and previous step through the parts, and the end of the file stops the player.
+let _otOnStep = null;            // (direction) => true when the step was taken
+let _otOnEnded = null;           // (track) => called when the file ends
 let _otPlaylistLabel = '';
 let _otFavorites = [];           // [{filename, folder, principle, frequency}]
 let _otFavsLoaded = false;
@@ -395,6 +399,39 @@ function _otRetrySameTrack() {
     });
 }
 
+/** Put another file of the same length on the player at the same second.
+ *  A session's two files (music with tones, music alone) change places this way. */
+function otSwapFile(track) {
+    if (!otAudio || !track || !otTracks.length) return false;
+    const url = otGetAudioUrl(track);
+    if (!url) return false;
+    const play = !!(_otWantAudio || !otAudio.paused);
+    const pos = (otAudio.currentTime && isFinite(otAudio.currentTime)) ? otAudio.currentTime : 0;
+    const el = otAudio;
+    otTracks[otIndex] = track;
+    _otClearFaultTimers();
+    const restore = () => {
+        try { if (pos > 0) el.currentTime = pos; } catch (e) {}
+        try { el.removeEventListener('loadedmetadata', restore); } catch (e) {}
+    };
+    if (pos > 0) el.addEventListener('loadedmetadata', restore);
+    _otWithSrcChange(() => {
+        _otReloading = true;
+        try {
+            // Assigning src reloads. load() on this live element drops the lock-screen session.
+            el.removeAttribute('src');
+            el.src = url;
+            if (pos > 0) {
+                try { el.currentTime = pos; } catch (e) {}
+            }
+            _otLogPlayer('load', _otLoadFile());
+        } catch (e) {}
+        _otReloading = false;
+        if (play) _otPlayCurrent('swap');
+    });
+    return true;
+}
+
 function _otStopForFailures() {
     _otWantAudio = false;
     otIsPlaying = false;
@@ -437,7 +474,7 @@ function _otResolveError() {
     }
     _otRetriedThisTrack = false;
     _otLogPlayer('retry', 'next');
-    otNext();
+    otNext(true);
 }
 
 function _otResumeAfterStop() {
@@ -1371,6 +1408,8 @@ async function otInitPlayer(data) {
     otTracks = nextTracks;
     _otPlaylistLabel = streamName;
     _otSource = 'tune';
+    _otOnStep = null;
+    _otOnEnded = null;
     _otPendingPlay = false;
     otLoadTrack(startAt, false);
     otRenderPlaylist();
@@ -1460,13 +1499,24 @@ function _otBindCurrentAudioEvents() {
             _otPlayStartTime = null;
             _otCurrentTrackLogged = false;
         }
+        // One long file with parts ends here. It does not start again.
+        if (_otOnEnded) {
+            otIsPlaying = false;
+            _otWantAudio = false;
+            _otNeedsResume = false;
+            _otClearFaultTimers();
+            otUpdateIcons();
+            otStopProgress();
+            try { _otOnEnded(otTracks[otIndex]); } catch (e) {}
+            return;
+        }
         // Desktop may hand off the buffer that is exactly up next. A phone
         // sets src on this element and play() here, which iOS allows while locked.
         if (_otUpNextValid() && _otPreloadIndex === _otUpNext) {
             _otAbortWarm();
             if (_otHandoffToPreloaded()) return;
         }
-        otNext();
+        otNext(true);
     });
     otAudio.addEventListener('play', (ev) => {
         if (!isLive(ev)) return;
@@ -1766,6 +1816,8 @@ function _otStartWarm(index) {
 /** Preload a following track onto _otNextAudio without touching the live element. */
 function _otPreloadIndexTrack(index) {
     if (_otIsMobile() || !_otNextAudio || index < 0 || index >= otTracks.length) return;
+    // A one-track queue names itself as up next. Do not load the live file twice.
+    if (index === otIndex) return;
     const track = otTracks[index];
     if (!track) return;
     const url = otGetAudioUrl(track);
@@ -1976,6 +2028,8 @@ function otSetPlaylist(tracks, opts) {
     _otPlaylistLabel = opts.label || '';
     _otOnTrackChange = opts.onTrackChange || null;
     _otOnProgress = opts.onProgress || null;
+    _otOnStep = opts.onStep || null;
+    _otOnEnded = opts.onEnded || null;
 
     if (opts.freqColor) window._otFreqColor = opts.freqColor;
 
@@ -2196,9 +2250,12 @@ function otTogglePlay() {
     }
 }
 
-function otNext() {
+function otNext(fromEngine) {
     // If pending, old audio finished — don't auto-advance into new playlist
     if (_otPendingPlay) return;
+    // A file with parts: the button steps to the next part. The player's own
+    // calls (the end of a file, a failed load) pass true and never step.
+    if (fromEngine !== true && _otOnStep && _otOnStep(1)) return;
     // Track skip if user-initiated (not from ended event — ended already logged)
     if (otIsPlaying && _otPlayStartTime) {
         const dur = (Date.now() - _otPlayStartTime) / 1000;
@@ -2217,6 +2274,7 @@ function otNext() {
 }
 
 function otPrev() {
+    if (_otOnStep && _otOnStep(-1)) return;
     if (otAudio && otAudio.currentTime > 3) {
         otAudio.currentTime = 0;
         _otPublishPosition();

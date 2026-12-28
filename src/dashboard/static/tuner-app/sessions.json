@@ -1,0 +1,166 @@
+{
+  "v": 1,
+  "base": "https://audio.lucidtuner.com/Sessions",
+  "sessions": [
+    {
+      "id": "morning",
+      "name": "Morning",
+      "intended": "Intended for waking up relaxed and alert",
+      "collection": "The Lucid Path",
+      "style": "Handpan",
+      "style_short": "Handpan",
+      "minutes": 18,
+      "seconds": 1061.1,
+      "free": true,
+      "folder": "Morning_Handpan",
+      "tones": "Morning_Handpan_Tones.mp3",
+      "music": "Morning_Handpan_No_Tones.mp3",
+      "songs": [
+        {
+          "title": "Pattern",
+          "start": 0.0
+        },
+        {
+          "title": "Tune Your Mind",
+          "start": 204.8
+        },
+        {
+          "title": "The Mirage",
+          "start": 437.0
+        },
+        {
+          "title": "Signs",
+          "start": 663.5
+        },
+        {
+          "title": "Freedom Is",
+          "start": 861.9
+        }
+      ]
+    },
+    {
+      "id": "meditation",
+      "name": "Meditation",
+      "intended": "Intended for settling inward",
+      "collection": "The Mechanism",
+      "style": "Celtic",
+      "style_short": "Celtic",
+      "minutes": 26,
+      "seconds": 1570.8,
+      "free": false,
+      "folder": "Meditation_Celtic",
+      "tones": "Meditation_Celtic_Tones.mp3",
+      "music": "Meditation_Celtic_No_Tones.mp3",
+      "songs": [
+        {
+          "title": "Truth and Lies",
+          "start": 0.0
+        },
+        {
+          "title": "Valley of Shadows",
+          "start": 223.3
+        },
+        {
+          "title": "Darkness and Light",
+          "start": 461.6
+        },
+        {
+          "title": "Faith",
+          "start": 699.5
+        },
+        {
+          "title": "Authenticity",
+          "start": 892.7
+        },
+        {
+          "title": "What Life Is About",
+          "start": 1095.1
+        },
+        {
+          "title": "The Future",
+          "start": 1322.0
+        }
+      ]
+    },
+    {
+      "id": "momentum",
+      "name": "Momentum",
+      "intended": "Intended for drive",
+      "collection": "The Lucid Path",
+      "style": "Acoustic Soul Blues",
+      "style_short": "Soul Blues",
+      "minutes": 15,
+      "seconds": 924.4,
+      "free": false,
+      "folder": "Momentum_Soul_Blues",
+      "tones": "Momentum_Soul_Blues_Tones.mp3",
+      "music": "Momentum_Soul_Blues_No_Tones.mp3",
+      "songs": [
+        {
+          "title": "Pattern",
+          "start": 0.0
+        },
+        {
+          "title": "Tune Your Mind",
+          "start": 159.3
+        },
+        {
+          "title": "The Mirage",
+          "start": 333.3
+        },
+        {
+          "title": "Signs",
+          "start": 554.1
+        },
+        {
+          "title": "Freedom Is",
+          "start": 759.0
+        }
+      ]
+    },
+    {
+      "id": "creative-focus",
+      "name": "Creative Focus",
+      "intended": "Intended for open, steady attention",
+      "collection": "The Lucid Path",
+      "style": "Chamber Folk",
+      "style_short": "Chamber Folk",
+      "note": "no words",
+      "minutes": 19,
+      "seconds": 1133.3,
+      "free": false,
+      "folder": "Creative_Focus_Chamber_Folk",
+      "tones": "Creative_Focus_Chamber_Folk_Tones.mp3",
+      "music": "Creative_Focus_Chamber_Folk_No_Tones.mp3",
+      "songs": [
+        {
+          "title": "Pattern",
+          "start": 0.0
+        },
+        {
+          "title": "Tune Your Mind",
+          "start": 196.4
+        },
+        {
+          "title": "The Mirage",
+          "start": 428.9
+        },
+        {
+          "title": "Signs",
+          "start": 683.1
+        },
+        {
+          "title": "Freedom Is",
+          "start": 895.8
+        }
+      ]
+    }
+  ],
+  "coming": [
+    {
+      "name": "Lucid Dreaming",
+      "intended": "Intended for the edge of sleep",
+      "note": "No words · in the works"
+    }
+  ]
+}
