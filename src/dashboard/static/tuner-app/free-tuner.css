@@ -307,6 +307,22 @@
   cursor: pointer;
 }
 
+#pane-app .home-lock {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.38rem;
+  border-radius: 6px;
+  border: 1px solid rgba(243, 196, 184, 0.45);
+  color: #f3c4b8;
+  font-size: 0.55rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 #pane-app .home-session-card-name {
   font-size: 1rem;
   font-weight: 600;
