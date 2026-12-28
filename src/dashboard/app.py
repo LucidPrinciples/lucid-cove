@@ -851,7 +851,7 @@ def create_app() -> FastAPI:
             return HTMLResponse("Not Found", status_code=404)
         return await dashboard(request)
 
-    for _path in ("/app", "/tune", "/playlists", "/deeper", "/action"):
+    for _path in ("/app", "/tune", "/playlists", "/deeper", "/action", "/sessions", "/sessions/{session_id}"):
         app_instance.add_api_route(
             _path,
             _public_tuner_paths,

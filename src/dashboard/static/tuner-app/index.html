@@ -20,6 +20,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/tuner-app/free-tuner.css" />
+  <link rel="stylesheet" href="/static/tuner-app/sessions.css" />
 </head>
 <body class="house house-free">
   <header class="top">
@@ -33,6 +34,7 @@
       </a>
       <a href="/tune" data-nav="tune">Tune</a>
       <a href="/playlists" data-nav="playlists">Playlists</a>
+      <a href="/sessions" data-nav="sessions">Sessions</a>
     </nav>
     <div class="top-end">
       <button type="button" class="top-icon" id="help-btn" title="Help" aria-label="Help">
@@ -61,12 +63,23 @@
     <div id="pane-app" class="house-pane" hidden>
       <section id="view-home" class="ft-view">
         <div class="ft-hero">
-          <img src="https://audio.lucidtuner.com/assets/LUCID_TUNER_ICON_HERO.png" alt="" class="signal-image" />
           <h1 class="app-title">Align Your Broadcast</h1>
           <p class="ft-tagline">You're always broadcasting. Tune in, or trust the Field.</p>
         </div>
         <p id="home-streak" class="home-streak" hidden></p>
 
+        <button type="button" class="home-session" id="homeSession" hidden>
+          <span class="home-session-play" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+          </span>
+          <span class="home-session-text">
+            <span class="home-kicker" id="homeSessionKicker">Your last session</span>
+            <span class="home-session-name" id="homeSessionName"></span>
+            <span class="home-session-meta" id="homeSessionMeta"></span>
+          </span>
+        </button>
+
+        <h2 class="home-label">Today</h2>
         <div class="home-grid">
           <button type="button" class="home-tile" id="dailyBtn">
             <div class="portal-bg"></div>
@@ -93,36 +106,18 @@
               <div class="desc">you, right now</div>
             </div>
           </button>
-
-          <button type="button" class="home-tile" id="playlistsBtn">
-            <div class="portal-bg"></div>
-            <div class="home-tile-inner">
-              <span class="icon icon-playlists" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M9 18V6l10-2v12"/>
-                  <circle cx="7" cy="18" r="2"/>
-                  <circle cx="17" cy="16" r="2"/>
-                </svg>
-              </span>
-              <div class="label">Playlists</div>
-              <div class="desc">Signal &amp; genre streams</div>
-            </div>
-          </button>
-
-          <button type="button" class="home-tile go-deeper-btn" id="btn-go-deeper">
-            <div class="portal-bg"></div>
-            <div class="home-tile-inner">
-              <span class="icon icon-deeper" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-                </svg>
-              </span>
-              <div class="label">Go Deeper</div>
-              <div class="desc">Framework &amp; philosophy</div>
-            </div>
-          </button>
         </div>
+
+        <div class="home-label-row">
+          <h2 class="home-label">Sessions</h2>
+          <a href="/sessions" class="home-more">All sessions</a>
+        </div>
+        <div class="home-sessions" id="homeSessions"></div>
+
+        <nav class="home-links" aria-label="More">
+          <a href="/playlists" id="playlistsBtn">Playlists</a>
+          <a href="/deeper" id="btn-go-deeper">Go Deeper</a>
+        </nav>
 
         <p class="ft-foot">© 2026 Lucid Principles, LLC - All rights reserved.</p>
       </section>
@@ -136,6 +131,56 @@
         <section id="panel-playlists" class="tuner-panel" hidden>
           <p class="op-playlists-sub">Choose by Signal type. Shuffle and repeat what resonates.</p>
           <div id="playlistStreams" class="op-playlist-grid"><div class="loading">Loading streams…</div></div>
+        </section>
+        <section id="panel-sessions" class="tuner-panel" hidden>
+          <div id="sessions-menu" class="ss-view">
+            <h1 class="ss-title">Sessions</h1>
+            <p class="ss-sub">Music with tones underneath, each intended for a state. Tones need headphones.</p>
+            <div id="sessions-list" class="ss-list"><div class="loading">Loading sessions.</div></div>
+          </div>
+          <div id="session-view" class="ss-view" hidden>
+            <div class="ss-head">
+              <div class="ss-head-text">
+                <p class="ss-kicker">Session</p>
+                <h1 class="ss-name" id="session-name"></h1>
+              </div>
+              <button type="button" class="ss-play" id="session-play" aria-label="Play"></button>
+            </div>
+            <p class="ss-intended" id="session-intended"></p>
+            <p class="ss-meta" id="session-meta"></p>
+            <ol class="ss-steps" id="session-steps"></ol>
+            <div class="ss-tones">
+              <div class="ss-tones-row">
+                <span class="ss-tones-text" id="session-tones-label">
+                  <span class="ss-tones-title">Tones</span>
+                  <span class="ss-tones-state" id="session-tones-state">On</span>
+                </span>
+                <button type="button" class="settings-toggle is-on" role="switch" id="session-tones" aria-checked="true" aria-labelledby="session-tones-label"></button>
+              </div>
+              <p class="ss-tones-note">Tones need headphones, one ear each.</p>
+            </div>
+          </div>
+          <div id="session-end" class="ss-view ss-end" hidden>
+            <div class="ss-end-head">
+              <p class="ss-kicker">Session complete</p>
+              <h1 class="ss-name" id="session-end-name"></h1>
+              <p class="ss-meta" id="session-end-meta"></p>
+            </div>
+            <div class="ss-end-card">
+              <p class="ss-kicker" id="session-end-kicker">Today's tuning for everyone</p>
+              <div>
+                <p class="ss-end-freq" id="session-end-freq"></p>
+                <p class="ss-end-triad" id="session-end-triad"></p>
+              </div>
+              <button type="button" class="ss-btn ss-btn-field" id="session-end-field">Open the Field Tuning</button>
+              <button type="button" class="ss-btn ss-btn-tune" id="session-end-tune">
+                <span class="ss-btn-mark" aria-hidden="true">◈</span>
+                <span>Tune, you right now</span>
+                <span class="ss-badge ss-badge-free" id="session-end-tune-badge" hidden></span>
+              </button>
+            </div>
+            <button type="button" class="ss-again" id="session-end-again">Play again</button>
+          </div>
         </section>
         <section id="panel-deeper" class="tuner-panel" hidden>
           <p class="tuner-kicker">Framework</p>
@@ -536,6 +581,7 @@
   <script src="/static/js/playlists.js"></script>
   <script src="/static/js/tune-flow.js"></script>
   <script src="/static/tuner-app/action.js"></script>
+  <script src="/static/tuner-app/sessions.js"></script>
   <script src="/static/tuner-app/tuner.js"></script>
   <script src="/static/tuner-app/house.js"></script>
   <script src="/static/tuner-app/free-tuner.js"></script>

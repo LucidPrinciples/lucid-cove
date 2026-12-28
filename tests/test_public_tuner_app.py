@@ -121,14 +121,18 @@ def test_copied_assets_exist():
         assert (SHELL / name).is_file(), name
 
 
-def test_tuner_home_is_square_two_by_two_not_cove_stack():
+def test_tuner_home_is_two_by_two_not_cove_stack():
     html = (SHELL / "index.html").read_text()
     css = (SHELL / "free-tuner.css").read_text()
     assert 'class="home-grid"' in html
     assert ">The Field<" in html
     assert ">Tune<" in html
     assert "pro-badge" in html
-    assert "Signal &amp; genre streams" in html or "Signal & genre streams" in html
+    home = html[html.index('id="view-home"') : html.index('class="ft-foot"')]
+    assert home.index('id="homeSession"') < home.index('id="dailyBtn"') < home.index('id="tuneBtn"')
+    assert home.index('id="tuneBtn"') < home.index('id="homeSessions"') < home.index('id="playlistsBtn"')
+    assert '<a href="/playlists" id="playlistsBtn">Playlists</a>' in home
+    assert '<a href="/deeper" id="btn-go-deeper">Go Deeper</a>' in home
     assert "grid-template-columns: 1fr 1fr" in css or "grid-template-columns:1fr 1fr" in css
     assert "#pane-app .home-grid" in css
     assert "#pane-app .button-stack" not in css

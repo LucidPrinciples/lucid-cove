@@ -567,14 +567,19 @@ if (media.playbackState === 'playing') fail('waiting stayed playing while silent
 if (!playBtn.classList.contains('is-loading')) fail('waiting did not return to loading');
 `;
 
-try {
-  vm.runInContext(tests, sandbox, { filename: 'player-car-tests.js' });
-  process.stdout.write(JSON.stringify({
-    ok: true,
-    plays: audios.reduce((n, a) => n + a.playCount, 0),
-    log: sandbox.otPlayerLogEntries().length,
-  }));
-} catch (err) {
-  console.error(err && err.stack ? err.stack : err);
-  process.exit(1);
+// Another harness may load the same player and run its own checks.
+if (require.main !== module) {
+  module.exports = { sandbox: sandbox, vm: vm };
+} else {
+  try {
+    vm.runInContext(tests, sandbox, { filename: 'player-car-tests.js' });
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      plays: audios.reduce((n, a) => n + a.playCount, 0),
+      log: sandbox.otPlayerLogEntries().length,
+    }));
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : err);
+    process.exit(1);
+  }
 }

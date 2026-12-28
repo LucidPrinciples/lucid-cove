@@ -8,10 +8,5 @@ document.getElementById("tuneBtn")?.addEventListener("click", () => {
   if (typeof lchGoto === "function") lchGoto("/tune");
 });
 
-document.getElementById("playlistsBtn")?.addEventListener("click", () => {
-  if (typeof lchGoto === "function") lchGoto("/playlists");
-});
-
-document.getElementById("btn-go-deeper")?.addEventListener("click", () => {
-  if (typeof lchGoto === "function") lchGoto("/deeper");
-});
+/* Playlists and Go Deeper are links on the home. The house click handler routes them.
+   Sessions are painted and started by sessions.js. */
