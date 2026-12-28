@@ -52,7 +52,7 @@ body.house .top {
   display: none !important;
 }
 body.has-mini-player #house-shell {
-  padding-bottom: 68px;
+  padding-bottom: 88px;
 }
 body.house {
   --mp-freq-color: #5ce1e6;
@@ -62,7 +62,9 @@ body.house .mini-player {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 68px;
+  height: 88px;
+  /* The scrubber has the top strip to itself, clear of the buttons. */
+  padding-top: 22px;
   padding-bottom: env(safe-area-inset-bottom, 0px);
   /* Stay inside the visible grid. An implicit row past max-height was clipped, so the bar vanished on Home while audio kept going. */
   grid-column: 1;
@@ -98,7 +100,7 @@ body.house .mini-player .mp-status {
 body.house .mini-player .mp-status[hidden] { display: none !important; }
 body.house .mini-player:has(.mp-status:not([hidden])) {
   height: auto;
-  min-height: 68px;
+  min-height: 88px;
 }
 body.house .mini-player .mp-btn.mp-play {
   color: var(--mp-freq-color);
@@ -106,6 +108,54 @@ body.house .mini-player .mp-btn.mp-play {
 body.house .mini-player .mp-progress {
   height: 3px;
   background: var(--mp-freq-color);
+}
+/* The scrubber: a strip a thumb can hold, with the bar and its knob inside it. */
+body.house .mini-player .mp-scrub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 26px;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body.house .mini-player .mp-scrub::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 10px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+body.house .mini-player .mp-scrub .mp-progress,
+body.house .mini-player .mp-scrub .mp-scrub-ghost {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  height: 5px;
+  max-width: 100%;
+  background: var(--mp-freq-color);
+}
+body.house .mini-player .mp-scrub .mp-progress::after,
+body.house .mini-player .mp-scrub .mp-scrub-ghost::after {
+  content: "";
+  position: absolute;
+  right: -7px;
+  top: -5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--mp-freq-color);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--mp-freq-color) 60%, transparent);
+}
+body.house .mini-player .mp-scrub .mp-scrub-ghost { display: none; }
+body.house .mini-player .mp-scrub.is-dragging .mp-scrub-ghost { display: block; }
+body.house .mini-player .mp-scrub.is-dragging .mp-progress { opacity: 0; }
+body.house .mini-player .mp-scrub:focus-visible {
+  outline: 2px solid var(--mp-freq-color);
+  outline-offset: -2px;
 }
 
 /* In-pane player + Tune LTP copy — house override, not a player rewrite. */

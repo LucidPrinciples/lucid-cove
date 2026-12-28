@@ -43,7 +43,8 @@
   function load() {
     if (data) return Promise.resolve(data);
     if (loading) return loading;
-    loading = fetch(DATA_URL, { credentials: "same-origin" })
+    // Always ask the server. The list has no version in its address.
+    loading = fetch(DATA_URL, { credentials: "same-origin", cache: "no-cache" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d && Array.isArray(d.sessions) && d.sessions.length) data = d;

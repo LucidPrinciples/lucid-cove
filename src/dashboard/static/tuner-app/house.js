@@ -176,7 +176,7 @@
   const mini = document.getElementById("miniPlayer");
   if (mini) {
     mini.addEventListener("click", (e) => {
-      if (e.target.closest(".mp-btn")) return;
+      if (e.target.closest(".mp-btn") || e.target.closest(".mp-scrub")) return;
       if (typeof _otSource !== "undefined" && _otSource === "history") {
         if (typeof _tfFetchLatestDropTuning === "function" && typeof _tfShowTuningDetail === "function") {
           _tfFetchLatestDropTuning().then((dropTune) => {
@@ -204,6 +204,64 @@
       });
     }
     paintMiniPlayer();
+  }
+
+  // The bar on the mini-player is a scrubber: touch or drag it to move in the track.
+  const scrub = document.getElementById("mpScrub");
+  const scrubGhost = document.getElementById("mpScrubGhost");
+  if (scrub) {
+    let scrubbing = false;
+    const liveAudio = () => {
+      try {
+        return (typeof otAudio !== "undefined" && otAudio && otAudio.src) ? otAudio : null;
+      } catch (_) {
+        return null;
+      }
+    };
+    const scrubLength = () => {
+      const a = liveAudio();
+      return (a && isFinite(a.duration) && a.duration > 0) ? a.duration : 0;
+    };
+    const scrubAt = (e) => {
+      const r = scrub.getBoundingClientRect();
+      return Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width)));
+    };
+    const scrubShow = (part) => {
+      if (scrubGhost) scrubGhost.style.width = (part * 100) + "%";
+      scrub.setAttribute("aria-valuenow", String(Math.round(part * 100)));
+    };
+    const scrubTo = (seconds) => {
+      const a = liveAudio();
+      const length = scrubLength();
+      if (!a || !length) return;
+      try { a.currentTime = Math.min(Math.max(0, seconds), Math.max(0, length - 0.25)); } catch (_) {}
+      if (typeof otUpdateProgressUI === "function") otUpdateProgressUI();
+    };
+    const scrubEnd = (e, commit) => {
+      if (!scrubbing) return;
+      scrubbing = false;
+      scrub.classList.remove("is-dragging");
+      if (commit) scrubTo(scrubAt(e) * scrubLength());
+    };
+    scrub.addEventListener("pointerdown", (e) => {
+      if (!scrubLength()) return;
+      scrubbing = true;
+      scrub.classList.add("is-dragging");
+      try { scrub.setPointerCapture(e.pointerId); } catch (_) {}
+      scrubShow(scrubAt(e));
+      e.preventDefault();
+    });
+    scrub.addEventListener("pointermove", (e) => {
+      if (scrubbing) scrubShow(scrubAt(e));
+    });
+    scrub.addEventListener("pointerup", (e) => scrubEnd(e, true));
+    scrub.addEventListener("pointercancel", (e) => scrubEnd(e, false));
+    scrub.addEventListener("keydown", (e) => {
+      const a = liveAudio();
+      if (!a || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      scrubTo((a.currentTime || 0) + (e.key === "ArrowRight" ? 10 : -10));
+    });
   }
 
   window.addEventListener("popstate", () => {

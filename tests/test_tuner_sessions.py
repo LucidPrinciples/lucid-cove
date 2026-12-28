@@ -127,6 +127,40 @@ def test_player_hooks_for_a_file_with_parts():
     assert "_otWithSrcChange" in swap
 
 
+def test_session_files_follow_the_build_version():
+    src = APP_PY.read_text()
+    stamp = src[src.index('tuner_path = static_dir / "tuner-app" / "index.html"') : src.index("html = html.replace(rel")]
+    html = (SHELL / "index.html").read_text()
+    for rel in ("/static/tuner-app/sessions.css", "/static/tuner-app/sessions.js"):
+        assert '"' + rel + '"' in stamp, rel
+        assert html.count(rel) == 1
+    js = (SHELL / "sessions.js").read_text()
+    assert 'cache: "no-cache"' in js[js.index("function load()") : js.index("async function tierReady")]
+
+
+def test_mini_player_bar_is_a_scrubber_clear_of_the_buttons():
+    html = (SHELL / "index.html").read_text()
+    house = (SHELL / "house.js").read_text()
+    css = (SHELL / "house.css").read_text()
+    mini = html[html.index('id="miniPlayer"') : html.index('id="drop-overlay"')]
+    assert 'id="mpScrub" role="slider"' in mini
+    assert mini.index('id="mpScrub"') < mini.index('id="mpProgress"') < mini.index('id="mpScrubGhost"') < mini.index('class="mp-info"')
+    assert 'e.target.closest(".mp-scrub")' in house
+    for name in ("pointerdown", "pointermove", "pointerup", "pointercancel"):
+        assert 'scrub.addEventListener("' + name + '"' in house, name
+    assert "a.currentTime = Math.min(Math.max(0, seconds)" in house
+    assert "touch-action: none;" in css
+    assert "padding-top: 22px;" in css
+
+
+def test_tier_is_read_again_when_the_app_comes_back():
+    js = (SHELL / "adapter.js").read_text()
+    assert "window.MCReady = loadPresence();" in js
+    assert 'document.addEventListener("visibilitychange", rereadPresence);' in js
+    assert 'window.addEventListener("pageshow", rereadPresence);' in js
+    assert "if (document.hidden) return;" in js
+
+
 def test_pro_window_names_sessions():
     js = (SHELL / "adapter.js").read_text()
     assert "Pro is unlimited Tune and every session." in js

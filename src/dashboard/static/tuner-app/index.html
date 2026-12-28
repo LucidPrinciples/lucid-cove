@@ -239,7 +239,10 @@
   </div>
 
   <div class="mini-player" id="miniPlayer">
-    <div class="mp-progress" id="mpProgress"></div>
+    <div class="mp-scrub" id="mpScrub" role="slider" tabindex="0" aria-label="Position in the track" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="mp-progress" id="mpProgress"></div>
+      <div class="mp-scrub-ghost" id="mpScrubGhost"></div>
+    </div>
     <div class="mp-info">
       <div class="mp-title" id="mpTitle">--</div>
       <div class="mp-freq" id="mpFreq"></div>

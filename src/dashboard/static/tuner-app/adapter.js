@@ -111,11 +111,27 @@
   }
   window.startTunerProCheckout = startTunerProCheckout;
 
-  window.MCReady = fetch("/api/presence/me", { credentials: "same-origin" })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      applyPresence(d && d.presence);
-      return window.MC;
-    })
-    .catch(function () { return window.MC; });
+  function loadPresence() {
+    return fetch("/api/presence/me", { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        applyPresence(d && d.presence);
+        return window.MC;
+      })
+      .catch(function () { return window.MC; });
+  }
+
+  window.MCReady = loadPresence();
+
+  // The tier can change while the app sits open (an upgrade, a change made for
+  // the account). Read the account again when the app comes back to the front.
+  var presenceReadAt = Date.now();
+  function rereadPresence() {
+    if (document.hidden) return;
+    if (Date.now() - presenceReadAt < 10000) return;
+    presenceReadAt = Date.now();
+    loadPresence();
+  }
+  document.addEventListener("visibilitychange", rereadPresence);
+  window.addEventListener("pageshow", rereadPresence);
 })();
