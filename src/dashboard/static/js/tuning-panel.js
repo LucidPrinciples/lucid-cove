@@ -46,7 +46,8 @@ const OT_HISTORY_MAX = 20;
 const OT_FAIL_STATUS = 'The stream failed three times. Playback stopped.';
 let _otStallTimer = null;
 let _otErrorTimer = null;
-let _otStallMark = 0;
+let _otStallPos = 0;
+let _otStallBuf = 0;
 let _otAudibleTimer = null;
 let _otRetriedThisTrack = false;
 let _otWantAudio = false;
@@ -58,6 +59,17 @@ let _otBuffering = false;
 let _otSounding = false;
 let _otHoldUserPause = false;
 let _otSrcDepth = 0;
+// A start: a play request the player made that has not produced sound yet.
+const OT_START_TRIES = 4;
+const OT_START_GAP_MS = 400;
+// Wait before the backup try, by how many tries this start has had.
+const OT_START_WAITS_MS = [1500, 1500, 4000, 9000];
+let _otStartPending = false;
+let _otStartTries = 0;
+let _otStartLast = 0;
+let _otStartTimer = null;
+let _otStartSeq = 0;
+let _otPlayGen = 0;
 let _otUpNext = -1;
 let _otWarmFor = -1;
 let _otWarming = false;
@@ -121,12 +133,89 @@ function _otLoadFile() {
     }
 }
 
+// ── Starts ──────────────────────────────────────────────────────────────────
+// A start is a play request the player made that has not produced sound yet.
+// It ends at playing, at a pause the listener asked for, at a stop, or when
+// another file goes on. What the listener wants is written where it is asked
+// for, in that same turn. Media events arrive later and are read against what
+// the element says when they arrive, so a late event cannot undo a newer ask.
+
+/** Every play request made before this one no longer speaks for the player. */
+function _otVoidPlays() {
+    _otPlayGen += 1;
+}
+
+function _otEndStart() {
+    _otStartPending = false;
+    _otStartTries = 0;
+    _otStartLast = 0;
+    _otStartSeq += 1;
+    if (_otStartTimer) {
+        clearTimeout(_otStartTimer);
+        _otStartTimer = null;
+    }
+}
+
+/** The listener asked for silence: the button, the lock screen, the car, or a
+ *  screen that needs the sound off. A pause that does not come through here
+ *  comes from the phone. */
+function otPause() {
+    _otWantAudio = false;
+    _otNeedsResume = false;
+    _otVoidPlays();
+    _otEndStart();
+    _otClearFaultTimers();
+    if (!otAudio) return;
+    if (!otAudio.paused) {
+        try { otAudio.pause(); } catch (e) {}
+    }
+    otIsPlaying = false;
+    _otSounding = false;
+    otUpdateIcons();
+    otStopProgress();
+    _otPublishPlaybackState();
+}
+
+/** One more play request for a start the phone paused or refused before any
+ *  sound. Every trigger comes through here: the pause itself, the file's own
+ *  load events, the backup timer. Each check is on what is true now, so a late
+ *  or doubled trigger does nothing. */
+function _otRetryStart(why) {
+    if (!_otStartPending || !_otWantAudio || _otPendingPlay) return false;
+    if (!otAudio || !otAudio.src || !otAudio.paused || otAudio.ended) return false;
+    if (_otStartTries >= OT_START_TRIES) return false;
+    const nowMs = Date.now();
+    if (_otStartLast && nowMs - _otStartLast < OT_START_GAP_MS) return false;
+    _otStartTries += 1;
+    _otStartLast = nowMs;
+    _otLogPlayer('retry', 'start ' + _otStartTries + ' ' + why);
+    _otPlayCurrent('restart');
+    return true;
+}
+
+/** Backup for a locked phone that delivers no further media event. It only
+ *  calls _otRetryStart, and it belongs to one start: _otEndStart clears it. */
+function _otArmStartRetry() {
+    if (_otStartTimer || !_otStartPending || _otStartTries >= OT_START_TRIES) return;
+    const seq = _otStartSeq;
+    const wait = OT_START_WAITS_MS[Math.min(_otStartTries, OT_START_WAITS_MS.length - 1)];
+    _otStartTimer = setTimeout(() => {
+        _otStartTimer = null;
+        if (seq !== _otStartSeq) return;
+        _otRetryStart('timer');
+        if (_otStartPending && otAudio && otAudio.paused) _otArmStartRetry();
+    }, wait);
+}
+
 // A src swap pauses the element. That pause is queued on the media task
 // source and can arrive after a timer, so only loadstart or playing ends it.
 // Events fired inside this call are still the assignment. The queued pause
 // has not been delivered yet.
 function _otWithSrcChange(fn) {
     _otAbortWarm();
+    // Another file voids every earlier play request and any start waiting on one.
+    _otVoidPlays();
+    _otEndStart();
     _otSrcDepth += 1;
     _otHoldUserPause = true;
     try {
@@ -150,12 +239,17 @@ function _otLogPlayer(event, reason) {
         hidden: false,
         readyState: null,
         networkState: null,
+        paused: null,
+        pos: null,
     };
     try { entry.hidden = !!(document && document.hidden); } catch (e) {}
     try {
         if (otAudio) {
             entry.readyState = otAudio.readyState;
             entry.networkState = otAudio.networkState;
+            entry.paused = !!otAudio.paused;
+            const at = otAudio.currentTime;
+            entry.pos = (at && isFinite(at)) ? Math.round(at * 10) / 10 : 0;
         }
     } catch (e) {}
     const last = _otPlayerLog[_otPlayerLog.length - 1];
@@ -180,6 +274,8 @@ function _otLoadPlayerLog() {
             hidden: !!(e && e.hidden),
             readyState: (e && e.readyState != null) ? e.readyState : null,
             networkState: (e && e.networkState != null) ? e.networkState : null,
+            paused: (e && e.paused != null) ? !!e.paused : null,
+            pos: (e && e.pos != null) ? e.pos : null,
         }));
     } catch (e) {
         _otPlayerLog = [];
@@ -195,13 +291,17 @@ function otPlayerLogEntries() {
         hidden: e.hidden,
         readyState: e.readyState,
         networkState: e.networkState,
+        paused: e.paused,
+        pos: e.pos,
     }));
 }
 
 function otPlayerLogText() {
-    const header = 'time\tevent\ttitle\treason\thidden\treadyState\tnetworkState';
+    const header = 'time\tevent\ttitle\treason\thidden\treadyState\tnetworkState\tpaused\tpos';
+    const cell = (v) => (v == null ? '' : v);
     const lines = otPlayerLogEntries().map(e =>
-        [e.time, e.event, e.title, e.reason, e.hidden, e.readyState, e.networkState].join('\t')
+        [e.time, e.event, e.title, e.reason, e.hidden, e.readyState, e.networkState,
+            cell(e.paused), cell(e.pos)].join('\t')
     );
     return [header].concat(lines).join('\n');
 }
@@ -270,10 +370,14 @@ function _otBufferEnd(audio) {
     return 0;
 }
 
+function _otPlayhead() {
+    if (!otAudio) return 0;
+    return (otAudio.currentTime && isFinite(otAudio.currentTime)) ? otAudio.currentTime : 0;
+}
+
 function _otMediaMark() {
     if (!otAudio) return 0;
-    const time = (otAudio.currentTime && isFinite(otAudio.currentTime)) ? otAudio.currentTime : 0;
-    return Math.max(time, _otBufferEnd(otAudio));
+    return Math.max(_otPlayhead(), _otBufferEnd(otAudio));
 }
 
 function _otClearAudibleTimer() {
@@ -305,7 +409,8 @@ function _otNoteAudible() {
         clearTimeout(_otErrorTimer);
         _otErrorTimer = null;
     }
-    if (_otStallTimer && _otMediaMark() > _otStallMark + 0.05) {
+    if (_otStallTimer
+            && (_otPlayhead() > _otStallPos + 0.05 || _otBufferEnd(otAudio) > _otStallBuf + 0.05)) {
         clearTimeout(_otStallTimer);
         _otStallTimer = null;
     }
@@ -337,17 +442,21 @@ function _otScheduleError(reason) {
 
 function _otArmStallWatch() {
     if (_otStallTimer || !otAudio) return;
-    const mark = _otMediaMark();
-    _otStallMark = mark;
+    const pos = _otPlayhead();
+    const buf = _otBufferEnd(otAudio);
+    _otStallPos = pos;
+    _otStallBuf = buf;
     _otStallTimer = setTimeout(() => {
         _otStallTimer = null;
-        _otOnStallQuiet(mark);
+        _otOnStallQuiet(pos, buf);
     }, OT_STALL_QUIET_MS);
 }
 
 function _otWatchStall(kind) {
+    // waiting means the sound stopped. stalled means only that the download
+    // did, and a file goes on sounding from what it already holds.
+    if (kind === 'waiting' || !otAudio || otAudio.readyState < 3) _otBuffering = true;
     // The live element is still filling. Do not start a second download.
-    _otBuffering = true;
     _otCancelPreload();
     _otAbortWarm();
     if (_otReloading || !otAudio) return;
@@ -358,9 +467,21 @@ function _otWatchStall(kind) {
     _otArmStallWatch();
 }
 
-function _otOnStallQuiet(mark) {
+function _otOnStallQuiet(pos, buf) {
     if (!_otWantAudio || !otAudio || otAudio.paused) return;
-    if (_otMediaMark() > mark + 0.05) {
+    // The playhead is the test. A file that is sounding is not stalled, however
+    // long its download has rested ahead of the playhead.
+    const moved = _otPlayhead() > pos + 0.05;
+    if (moved && otAudio.readyState >= 3) {
+        _otLogPlayer('waiting', 'sounding');
+        if (_otBuffering) {
+            _otBuffering = false;
+            _otPublishPlaybackState();
+            otUpdateIcons();
+        }
+        return;
+    }
+    if (moved || _otBufferEnd(otAudio) > buf + 0.05) {
         _otLogPlayer('waiting', 'growing');
         _otArmStallWatch();
         return;
@@ -436,6 +557,8 @@ function _otStopForFailures() {
     _otWantAudio = false;
     otIsPlaying = false;
     _otNeedsResume = false;
+    _otVoidPlays();
+    _otEndStart();
     _otClearFaultTimers();
     _otClearAudibleTimer();
     _otLogPlayer('error', 'cap');
@@ -1467,6 +1590,7 @@ function _otBindCurrentAudioEvents() {
         _otLogPlayer('loadedmetadata', _otLoadFile());
         document.querySelectorAll('.ot-time-duration').forEach(el => el.textContent = otFmtTime(otAudio.duration));
         _otPublishPosition();
+        _otRetryStart('loadedmetadata');
     });
     ['loadstart', 'canplay', 'suspend', 'abort', 'emptied'].forEach((name) => {
         otAudio.addEventListener(name, (ev) => {
@@ -1482,6 +1606,7 @@ function _otBindCurrentAudioEvents() {
                 const waited = _otLoadStamp ? Math.max(0, Date.now() - _otLoadStamp) : 0;
                 _otLogPlayer('canplay', _otLoadFile() + ' ' + waited);
                 _otMaybeWarm();
+                _otRetryStart('canplay');
                 return;
             }
             _otLogPlayer(name, _otLoadFile());
@@ -1490,6 +1615,7 @@ function _otBindCurrentAudioEvents() {
     otAudio.addEventListener('ended', (ev) => {
         if (!isLive(ev)) return;
         _otSounding = false;
+        _otEndStart();
         _otPublishPlaybackState();
         _otLogPlayer('ended', '');
         // Log play_end with duration before advancing
@@ -1542,6 +1668,27 @@ function _otBindCurrentAudioEvents() {
     });
     otAudio.addEventListener('pause', (ev) => {
         if (!isLive(ev)) return;
+        // A pause event that finds the element playing was made by a src change
+        // and overtaken by the play request that followed it.
+        if (!otAudio.paused) {
+            _otLogPlayer('pause', 'src');
+            return;
+        }
+        // The phone paused a start before any sound, and the listener did not
+        // ask for silence (otPause ends the start first). Audio is still
+        // wanted: ask again, now and at the next events of this file.
+        if (_otStartPending && _otWantAudio && !otAudio.ended) {
+            otIsPlaying = false;
+            _otSounding = false;
+            _otNeedsResume = true;
+            _otLogPlayer('pause', 'start');
+            otUpdateIcons();
+            otStopProgress();
+            _otPublishPlaybackState();
+            _otRetryStart('pause');
+            _otArmStartRetry();
+            return;
+        }
         // Dual-buffer swap, and the pause a src change emits, are not the car.
         if ((ev.target && ev.target._otIgnorePause) || _otHoldUserPause) {
             _otLogPlayer('pause', 'src');
@@ -1551,6 +1698,8 @@ function _otBindCurrentAudioEvents() {
         _otSounding = false;
         _otWantAudio = false;
         _otNeedsResume = false;
+        _otVoidPlays();
+        _otEndStart();
         _otClearFaultTimers();
         _otLogPlayer('pause', '');
         // Track pause with duration so far
@@ -1581,6 +1730,7 @@ function _otBindCurrentAudioEvents() {
         if (!isLive(ev)) return;
         _otSounding = true;
         _otBuffering = false;
+        _otEndStart();
         _otReleaseSrcPause();
         _otNoteAudible();
         _otEnsureUpNext();
@@ -1598,6 +1748,7 @@ function _otBindCurrentAudioEvents() {
     otAudio.addEventListener('stalled', (ev) => {
         if (!isLive(ev)) return;
         _otWatchStall('stalled');
+        _otRetryStart('stalled');
         _otPublishPlaybackState();
         otUpdateIcons();
     });
@@ -1658,19 +1809,29 @@ function _otPlayCurrent(reason) {
     if (!otAudio || !otAudio.src) return Promise.resolve();
     _otWantAudio = true;
     _otClearFailStatus();
+    // Only the newest request may change what the player believes. An older
+    // one that settles late, after a pause or another file, is logged and dropped.
+    const gen = ++_otPlayGen;
+    if (reason !== 'restart') _otEndStart();
+    // A start is open until this request produces sound. Asking a file that is
+    // already sounding to play opens nothing: no playing event would close it.
+    if (otAudio.paused || !_otSounding) _otStartPending = true;
     return otAudio.play().then(() => {
+        if (gen !== _otPlayGen) return;
         _otNeedsResume = false;
         if (typeof showMiniPlayer === 'function') showMiniPlayer();
     }).catch(err => {
         const rejected = (err && err.name) ? String(err.name) : 'rejected';
-        _otLogPlayer('play-blocked', rejected);
+        _otLogPlayer('play-blocked', rejected + ' ' + (reason || 'play'));
         console.warn('Play blocked (' + (reason || 'play') + '):', err && err.message ? err.message : err);
-        // NotAllowedError while backgrounded is the classic lock-screen gap — retry
-        // when the page is visible again (unlock / open player).
+        if (gen !== _otPlayGen) return;
+        // Refused while locked. Try again when the page is visible (unlock, open
+        // the player), and before that on the backup timer if a start is open.
         _otNeedsResume = true;
         if ('mediaSession' in navigator) {
             try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {}
         }
+        _otArmStartRetry();
     });
 }
 
@@ -1962,6 +2123,10 @@ function _otEnsureGain() {
 // opts: { source, label, onTrackChange, onProgress, autoplay, startIndex, freqColor, mountId }
 
 function _otHaltBuffers() {
+    // The player is clearing both buffers for another queue. That is not the
+    // phone interrupting a start, so the start and its requests end first.
+    _otVoidPlays();
+    _otEndStart();
     [otAudio, _otNextAudio].forEach(el => {
         if (!el) return;
         try { el.pause(); } catch (e) {}
@@ -2242,8 +2407,7 @@ function otTogglePlay() {
     }
     // Icon follows the element, not a flag that can stick after a buffer swap.
     if (_otAudible()) {
-        _otNeedsResume = false;
-        otAudio.pause();
+        otPause();
     } else {
         _otForgiveFailures();
         _otPlayCurrent('toggle');
@@ -2406,7 +2570,7 @@ function _otBindMediaSessionHandlers() {
     ms.setActionHandler('pause', () => {
         _otLogPlayer('media-session', 'pause');
         if (!otAudio) return;
-        otAudio.pause();
+        otPause();
         ms.playbackState = 'paused';
     });
     ms.setActionHandler('previoustrack', () => {

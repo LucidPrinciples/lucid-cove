@@ -618,6 +618,9 @@
 
   function pauseHouseAudio() {
     try {
+      // otPause records that silence was asked for, so the player does not
+      // take this for the phone interrupting a song that was starting.
+      if (typeof otPause === "function") { otPause(); return; }
       if (typeof otAudio !== "undefined" && otAudio && !otAudio.paused) otAudio.pause();
     } catch (_) {}
   }
