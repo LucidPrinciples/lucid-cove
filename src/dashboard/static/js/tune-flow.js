@@ -1639,9 +1639,13 @@ function _tfStartNewTune() {
 
 // Stop audio for fresh Tune Now — the one exception to "never interrupt"
 function _tfStopAudio() {
-    if (typeof otAudio !== 'undefined' && otAudio && !otAudio.paused) {
-        otAudio.pause();
-        otAudio.currentTime = 0;
+    if (typeof otAudio !== 'undefined' && otAudio) {
+        const wasPlaying = !otAudio.paused;
+        // otPause records that silence was asked for, also for a song that
+        // was still starting and has no sound yet.
+        if (typeof otPause === 'function') otPause();
+        else if (wasPlaying) otAudio.pause();
+        if (wasPlaying) otAudio.currentTime = 0;
     }
     // Clear pending state so the new flow's player loads fresh
     if (typeof _otPendingPlay !== 'undefined') _otPendingPlay = false;

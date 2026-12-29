@@ -62,6 +62,11 @@ class FakeAudio {
     this._otIgnorePause = false;
     this._otEventsBound = false;
     this._pauseAfterPlay = false;
+    // manual: the test delivers the load events and settles play() itself,
+    // in the order a phone does.
+    this._manual = false;
+    this._settle = null;
+    this.ended = false;
     this.buffered = { length: 0, end() { return 0; } };
   }
   get src() { return this._src; }
@@ -71,6 +76,14 @@ class FakeAudio {
     const replacing = changed && !!this._src && !!next;
     if (changed) this.currentTime = 0;
     this._src = next;
+    if (changed) this.ended = false;
+    if (this._manual) {
+      // The load algorithm pauses without an event. The test sends the rest.
+      this.readyState = 0;
+      this.networkState = next ? 2 : 0;
+      this.paused = true;
+      return;
+    }
     this.readyState = next ? 4 : 0;
     this.networkState = next ? 2 : 0;
     if (replacing) {
@@ -105,7 +118,12 @@ class FakeAudio {
   play() {
     this.playCount += 1;
     live = this;
+    const wasPaused = this.paused;
     this.paused = false;
+    if (this._manual) {
+      if (wasPaused) this.dispatch('play');
+      return new Promise((resolve, reject) => { this._settle = { resolve: resolve, reject: reject }; });
+    }
     if (this._src) this.readyState = 4;
     this.dispatch('play');
     this.dispatch('playing');
@@ -122,6 +140,16 @@ class FakeAudio {
     if (!was) this.dispatch('pause');
   }
   load() { this.readyState = this._src ? 4 : 0; }
+}
+
+// Date follows the fake clock, so a wait in the player can be stepped by flush().
+const clockBase = Date.now();
+class FakeDate extends Date {
+  constructor(...args) {
+    if (args.length) super(...args);
+    else super(clockBase + now);
+  }
+  static now() { return clockBase + now; }
 }
 
 function setTimeout(fn, ms) {
@@ -195,7 +223,7 @@ const sandbox = {
   console: console,
   Math: Math,
   JSON: JSON,
-  Date: Date,
+  Date: FakeDate,
   Promise: Promise,
   Number: Number,
   String: String,
@@ -531,7 +559,7 @@ if (!media.position || !(media.position.duration > 0)) fail('position was not pu
 for (var n = 0; n < 250; n++) _otLogPlayer('waiting', 'n' + n);
 var entries = otPlayerLogEntries();
 if (entries.length !== 200) fail('log length ' + entries.length);
-var allowed = { time: 1, event: 1, title: 1, reason: 1, hidden: 1, readyState: 1, networkState: 1 };
+var allowed = { time: 1, event: 1, title: 1, reason: 1, hidden: 1, readyState: 1, networkState: 1, paused: 1, pos: 1 };
 entries.forEach(function (e) {
   Object.keys(e).forEach(function (k) {
     if (!allowed[k]) fail('unexpected log field ' + k);
