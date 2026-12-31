@@ -4,8 +4,10 @@
 // THE player template for all of cove-core. Every tuning player in the system
 // renders from otPlayerHTML(). Phones play through one audio element so a
 // preload cannot starve the live file. The next song is chosen when this one
-// starts, then warmed with a ranged fetch near the end. Desktop may also hold
-// that file on a second element only after this one is playing. One
+// starts. A phone then downloads it whole and holds it, so the song change
+// needs no network; without a held copy it is warmed with a ranged fetch near
+// the end. Desktop may also hold that file on a second element only after this
+// one is playing. One
 // MediaSession, one mini player. Any surface can call otSetPlaylist() to take
 // over playback and otRenderPlayer() to mount the player UI.
 // =============================================================================
@@ -76,6 +78,22 @@ let _otWarming = false;
 let _otWarmGen = 0;
 let _otWarmAbort = null;
 let _otLoadStamp = 0;
+// A phone holds the next song whole while this one sounds. Once the sound
+// stops on a locked phone a download slows or stops and no page timer runs
+// until the app is opened, so a song change must not need the network.
+const OT_HOLD_MAX_BYTES = 40 * 1024 * 1024;
+const OT_HOLD_TRIES = 3;
+const OT_HOLD_GAP_MS = 15000;
+let _otHold = null;             // { index, url, blob }: up next, whole
+let _otHoldFor = -1;            // the index the hold is fetching, has, or failed on
+let _otHoldState = '';          // '' | 'loading' | 'ready' | 'error' | 'big'
+let _otHoldTries = 0;
+let _otHoldLast = 0;
+let _otHoldGen = 0;
+let _otHoldAbort = null;
+let _otHoldBroken = false;      // this phone would not play a held copy
+let _otLiveHeld = null;         // { url, objUrl } while the element plays a held copy
+let _otEndChange = false;       // the end of a song is putting the next one on
 
 // ── Shared Player API ───────────────────────────────────────────────────────
 let _otSource = 'lt';           // 'lt' | 'tune' | 'playlist'
@@ -510,6 +528,7 @@ function _otRetrySameTrack() {
             // Assigning src reloads. load() on this live element drops the lock-screen session.
             otAudio.removeAttribute('src');
             otAudio.src = url;
+            _otSetLiveHeld(null);
             if (pos > 0) {
                 try { otAudio.currentTime = pos; } catch (e) {}
             }
@@ -542,6 +561,7 @@ function otSwapFile(track) {
             // Assigning src reloads. load() on this live element drops the lock-screen session.
             el.removeAttribute('src');
             el.src = url;
+            _otSetLiveHeld(null);
             if (pos > 0) {
                 try { el.currentTime = pos; } catch (e) {}
             }
@@ -571,6 +591,8 @@ function _otStopForFailures() {
                 otAudio.removeAttribute('src');
             }
         } catch (e) {}
+        _otSetLiveHeld(null);
+        _otDropHold();
         _otReloading = false;
     });
     _otShowFailStatus();
@@ -755,6 +777,7 @@ function _otTrackIsLoaded(track) {
     if (!otAudio || !otAudio.src || !track) return false;
     const want = otGetAudioUrl(track);
     if (!want) return false;
+    if (_otOnHeldCopy()) return _otLiveHeld.url === want;
     if (otAudio.src === want) return true;
     try {
         return new URL(otAudio.src).href === new URL(want, location.href).href;
@@ -1605,6 +1628,7 @@ function _otBindCurrentAudioEvents() {
             if (name === 'canplay') {
                 const waited = _otLoadStamp ? Math.max(0, Date.now() - _otLoadStamp) : 0;
                 _otLogPlayer('canplay', _otLoadFile() + ' ' + waited);
+                _otMaybeHold();
                 _otMaybeWarm();
                 _otRetryStart('canplay');
                 return;
@@ -1642,7 +1666,12 @@ function _otBindCurrentAudioEvents() {
             _otAbortWarm();
             if (_otHandoffToPreloaded()) return;
         }
-        otNext(true);
+        _otEndChange = true;
+        try {
+            otNext(true);
+        } finally {
+            _otEndChange = false;
+        }
     });
     otAudio.addEventListener('play', (ev) => {
         if (!isLive(ev)) return;
@@ -1718,6 +1747,16 @@ function _otBindCurrentAudioEvents() {
         // MEDIA_ERR_ABORTED (1) is the src swap inside a retry, not a failed load.
         const code = otAudio.error && otAudio.error.code;
         if (code === 1) return;
+        // A held copy that will not play. Page timers do not run on a locked
+        // phone, so the file's network address goes on now, and this phone
+        // holds no more songs.
+        if (_otOnHeldCopy()) {
+            _otHoldBroken = true;
+            _otDropHold();
+            _otLogPlayer('held', 'error ' + (code ? String(code) : ''));
+            _otRetrySameTrack();
+            return;
+        }
         // Do not auto-advance on the first load error. That skip loop hammered the CDN.
         // One retry of this track, then the next track, then stop. See _otResolveError.
         console.warn('[player] load error — not skipping');
@@ -1734,6 +1773,7 @@ function _otBindCurrentAudioEvents() {
         _otReleaseSrcPause();
         _otNoteAudible();
         _otEnsureUpNext();
+        _otMaybeHold();
         _otMaybeWarm();
         _otSchedulePreload();
         _otPublishPlaybackState();
@@ -1755,6 +1795,7 @@ function _otBindCurrentAudioEvents() {
     // Page timers stop while the phone is locked. timeupdate still fires then.
     otAudio.addEventListener('timeupdate', (ev) => {
         if (!isLive(ev)) return;
+        _otMaybeHold();
         _otMaybeWarm();
     });
 }
@@ -1877,6 +1918,169 @@ function _otDropUpNext() {
     _otUpNext = -1;
     _otAbortWarm();
     _otWarmFor = -1;
+    _otDropHold();
+}
+
+// ── Up next, held whole (phones) ─────────────────────────────────
+// The download runs while this song sounds, when the page and the network are
+// alive, and only after this song's own file is all here, so it cannot starve
+// it. At the change the element is given the held copy. With no held copy the
+// change is made from the network, as before.
+
+function _otHoldOn() {
+    if (_otHoldBroken || !_otIsMobile()) return false;
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || !URL) return false;
+    return typeof URL.createObjectURL === 'function' && typeof URL.revokeObjectURL === 'function';
+}
+
+/** Forget the hold and stop its download. */
+function _otDropHold() {
+    _otHoldGen += 1;
+    const abort = _otHoldAbort;
+    _otHoldAbort = null;
+    _otHold = null;
+    _otHoldFor = -1;
+    _otHoldState = '';
+    _otHoldTries = 0;
+    _otHoldLast = 0;
+    try { if (abort) abort.abort(); } catch (e) {}
+}
+
+/** The hold has this song whole, or is fetching it. */
+function _otHoldCovers(index) {
+    return _otHoldFor === index && (_otHoldState === 'ready' || _otHoldState === 'loading');
+}
+
+function _otMaybeHold() {
+    if (!_otHoldOn() || _otOnEnded || _otPendingPlay) return;
+    if (!_otUpNextValid() || _otUpNext === otIndex) return;
+    if (_otHoldFor >= 0 && _otHoldFor !== _otUpNext) _otDropHold();
+    if (_otHoldFor === _otUpNext) {
+        if (_otHoldState !== 'error' || _otHoldTries >= OT_HOLD_TRIES) return;
+        if (Date.now() - _otHoldLast < OT_HOLD_GAP_MS) return;
+    }
+    if (!otAudio || otAudio.paused || !_otWantAudio || !_otSounding) return;
+    if (_otLiveLoadInProgress() || !_otFullyBuffered()) return;
+    _otStartHold(_otUpNext);
+}
+
+/** The whole file of up next, into memory. No second audio element. */
+function _otStartHold(index) {
+    const track = otTracks[index];
+    const url = track ? otGetAudioUrl(track) : '';
+    const file = _otFileAt(index);
+    if (!url || !file) return;
+    const gen = ++_otHoldGen;
+    const started = Date.now();
+    _otHold = null;
+    _otHoldFor = index;
+    _otHoldState = 'loading';
+    _otHoldTries += 1;
+    _otHoldLast = started;
+    let abort = null;
+    try {
+        if (typeof AbortController === 'function') abort = new AbortController();
+    } catch (e) {
+        abort = null;
+    }
+    _otHoldAbort = abort;
+    const done = function (state, blob) {
+        if (gen !== _otHoldGen) return;
+        _otHoldAbort = null;
+        _otHoldState = state;
+        _otHoldLast = Date.now();
+        _otHold = (state === 'ready') ? { index: index, url: url, blob: blob } : null;
+        const kb = (blob && blob.size) ? Math.round(blob.size / 1024) : 0;
+        _otLogPlayer('hold', file + ' ' + (Date.now() - started) + ' ' + state + (kb ? ' ' + kb : ''));
+        if (state === 'big' && abort) {
+            try { abort.abort(); } catch (e) {}
+        }
+    };
+    let pending;
+    try {
+        pending = abort ? fetch(url, { signal: abort.signal }) : fetch(url);
+    } catch (e) {
+        done('error');
+        return;
+    }
+    Promise.resolve(pending).then(function (res) {
+        if (gen !== _otHoldGen) return null;
+        if (!res || !res.ok || typeof res.blob !== 'function') {
+            done('error');
+            return null;
+        }
+        let size = 0;
+        try {
+            size = parseInt(res.headers && res.headers.get && res.headers.get('content-length'), 10) || 0;
+        } catch (e) {
+            size = 0;
+        }
+        if (size > OT_HOLD_MAX_BYTES) {
+            done('big');
+            return null;
+        }
+        return res.blob();
+    }).then(function (blob) {
+        if (!blob || gen !== _otHoldGen) return;
+        if (!blob.size) {
+            done('error');
+            return;
+        }
+        if (blob.size > OT_HOLD_MAX_BYTES) {
+            done('big');
+            return;
+        }
+        done('ready', blob);
+    }).catch(function () {
+        done('error');
+    });
+}
+
+/** A held file as the element wants it: an mp3 says it is audio. */
+function _otHoldBlob(blob, url) {
+    try {
+        const type = String((blob && blob.type) || '');
+        if (type.indexOf('audio/') === 0 || typeof Blob !== 'function') return blob;
+        if (/\.mp3(\?|$)/i.test(String(url || ''))) return new Blob([blob], { type: 'audio/mpeg' });
+    } catch (e) {}
+    return blob;
+}
+
+/** What goes on the element for this song: the held copy when the phone has
+ *  it whole, else its address on the network. Only a song change calls this.
+ *  A download still running for this song is stopped: the element fetches the
+ *  file itself now, and two downloads of it would compete. */
+function _otTakeSrc(index) {
+    const url = otGetAudioUrl(otTracks[index]);
+    const out = { src: url, held: null, note: '' };
+    const was = (_otHoldFor === index) ? _otHoldState : '';
+    const ready = (_otHold && _otHold.index === index && _otHold.url === url) ? _otHold : null;
+    if (ready && _otHoldOn()) {
+        try {
+            const objUrl = URL.createObjectURL(_otHoldBlob(ready.blob, url));
+            if (objUrl) {
+                out.src = objUrl;
+                out.held = { url: url, objUrl: objUrl };
+                out.note = _otFileAt(index) + ' ' + Math.round(ready.blob.size / 1024);
+            }
+        } catch (e) {}
+    }
+    if (!out.held && _otHoldOn() && (was || _otEndChange)) out.note = 'miss ' + (was || 'none');
+    if (_otHoldFor === index || _otHoldState === 'loading') _otDropHold();
+    return out;
+}
+
+/** The held copy the element plays, if any. The one before it is let go. */
+function _otSetLiveHeld(next) {
+    const old = _otLiveHeld;
+    _otLiveHeld = next || null;
+    if (old && (!next || old.objUrl !== next.objUrl)) {
+        try { URL.revokeObjectURL(old.objUrl); } catch (e) {}
+    }
+}
+
+function _otOnHeldCopy() {
+    return !!(_otLiveHeld && otAudio && otAudio.src === _otLiveHeld.objUrl);
 }
 
 function _otAbortWarm() {
@@ -1913,6 +2117,7 @@ function _otWarmWindowOpen() {
 function _otMaybeWarm() {
     if (_otWarming || _otWarmFor === _otUpNext) return;
     if (!_otUpNextValid() || _otUpNext === otIndex) return;
+    if (_otHoldCovers(_otUpNext)) return;
     if (_otLiveLoadInProgress()) return;
     if (!_otFullyBuffered() || !_otWarmWindowOpen()) return;
     _otStartWarm(_otUpNext);
@@ -2305,8 +2510,11 @@ function _otApplyTrackUI(index, opts) {
         // Assigning .src triggers the load automatically. Calling .load() on top of it
         // resets the element and, on iOS, drops the audio session so the next track is
         // blocked while the screen is locked and the lock screen controls go dead.
-        otAudio.src = otGetAudioUrl(track);
+        const take = _otTakeSrc(index);
+        otAudio.src = take.src;
+        _otSetLiveHeld(take.held);
         _otLogPlayer('load', _otLoadFile());
+        if (take.note) _otLogPlayer('held', take.note);
         // Invalidate preload if it pointed at something else
         if (_otPreloadIndex === index) _otPreloadIndex = -1;
     }
