@@ -40,7 +40,13 @@ def test_sessions_list_is_a_data_file():
         assert starts[-1] < s["seconds"]
         assert abs(s["minutes"] - s["seconds"] / 60) <= 0.5
         for song in s["songs"]:
-            assert "'" + song["title"] + "'" in panel, song["title"]
+            if s.get("instrumental"):
+                # Music made without words: its parts are numbered, never named for a song.
+                assert song["title"].startswith("Part ") and "'" + song["title"] + "'" not in panel
+            else:
+                assert "'" + song["title"] + "'" in panel, song["title"]
+        if s.get("instrumental"):
+            assert s.get("note") == "no words"
     for row in data.get("coming", []):
         assert row["name"] and row["intended"].startswith("Intended for ")
 
