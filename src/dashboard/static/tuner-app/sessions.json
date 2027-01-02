@@ -122,36 +122,91 @@
       "id": "creative-focus",
       "name": "Creative Focus",
       "intended": "Intended for open, steady attention",
-      "collection": "The Lucid Path",
+      "collection": "Focus Instrumentals",
       "style": "Chamber Folk",
       "style_short": "Chamber Folk",
       "note": "no words",
-      "minutes": 19,
-      "seconds": 1133.3,
+      "instrumental": true,
+      "minutes": 26,
+      "seconds": 1543.6,
       "free": false,
-      "folder": "Creative_Focus_Chamber_Folk",
-      "tones": "Creative_Focus_Chamber_Folk_Tones.mp3",
-      "music": "Creative_Focus_Chamber_Folk_No_Tones.mp3",
+      "folder": "Creative_Focus_Chamber_Folk_Instrumental",
+      "tones": "Creative_Focus_Chamber_Folk_Instrumental_Tones.mp3",
+      "music": "Creative_Focus_Chamber_Folk_Instrumental_No_Tones.mp3",
       "songs": [
         {
-          "title": "Pattern",
+          "title": "Part 1",
           "start": 0.0
         },
         {
-          "title": "Tune Your Mind",
-          "start": 196.4
+          "title": "Part 2",
+          "start": 228.1
         },
         {
-          "title": "The Mirage",
-          "start": 428.9
+          "title": "Part 3",
+          "start": 463.9
         },
         {
-          "title": "Signs",
-          "start": 683.1
+          "title": "Part 4",
+          "start": 679.0
         },
         {
-          "title": "Freedom Is",
-          "start": 895.8
+          "title": "Part 5",
+          "start": 888.0
+        },
+        {
+          "title": "Part 6",
+          "start": 1097.0
+        },
+        {
+          "title": "Part 7",
+          "start": 1319.9
+        }
+      ]
+    },
+    {
+      "id": "deep-work",
+      "name": "Deep Work",
+      "intended": "Intended for staying with one task",
+      "collection": "Focus Instrumentals",
+      "style": "Handpan",
+      "style_short": "Handpan",
+      "note": "no words",
+      "instrumental": true,
+      "minutes": 25,
+      "seconds": 1523.6,
+      "free": false,
+      "folder": "Deep_Work_Handpan",
+      "tones": "Deep_Work_Handpan_Tones.mp3",
+      "music": "Deep_Work_Handpan_No_Tones.mp3",
+      "songs": [
+        {
+          "title": "Part 1",
+          "start": 0.0
+        },
+        {
+          "title": "Part 2",
+          "start": 224.4
+        },
+        {
+          "title": "Part 3",
+          "start": 449.1
+        },
+        {
+          "title": "Part 4",
+          "start": 674.4
+        },
+        {
+          "title": "Part 5",
+          "start": 882.0
+        },
+        {
+          "title": "Part 6",
+          "start": 1093.9
+        },
+        {
+          "title": "Part 7",
+          "start": 1313.0
         }
       ]
     }
